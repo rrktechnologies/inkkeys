@@ -1,6 +1,8 @@
 package com.atollixglobal.inkkeys.ime
 
+import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -59,6 +61,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.changedToDown
@@ -100,6 +103,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.random.Random
 
 enum class ToolbarAction { CLIPBOARD, EMOJI, VOICE, LANG, CURSOR_LEFT, CURSOR_RIGHT, RESIZE, SETTINGS }
 
@@ -107,6 +111,8 @@ enum class VoiceState { IDLE, CONNECTING, LISTENING, PROCESSING }
 
 data class KbCallbacks(
     val onKey: (KeyDef, Float, Float, Float, Float) -> Unit,
+    /** Finger lifted off a key — the release tick lives here. */
+    val onKeyRelease: (KeyDef) -> Unit,
     val onKeyRepeat: (KeyDef) -> Unit,
     val onAltPick: (String, KeyDef) -> Unit,
     val onPopupOpen: () -> Unit,
@@ -154,6 +160,8 @@ fun KeyboardUi(
     waveChar: Char?,
     waveTick: Int,
     bias: Map<String, Prefs.Bias>,
+    /** Likely next letters → invisible hitbox boost (0..0.16). */
+    nextBoost: Map<Char, Float>,
     clipHistory: List<Prefs.ClipItem>,
     recentEmoji: List<String>,
     resizeOpen: Boolean,
@@ -162,9 +170,19 @@ fun KeyboardUi(
 ) {
     val hindi = layout == Layout.HINDI || layout == Layout.HINDI_SHIFT ||
         (layout == Layout.SYMBOLS && settings.language == Prefs.LANG_HI)
-    val ks = 34.5f * settings.heightPercent / 100f
-    val kfac = if (layout == Layout.HINDI || layout == Layout.HINDI_SHIFT) 0.92f else 1f
+    // v3 reel-match geometry: the key IS the hero. Base unit 37dp
+    // (v2: 34.5, and a hidden second shrink made the real face ~31dp).
+    // With 4dp side padding and 2dp gaps the face lands at ~36.4dp on
+    // a 390dp phone — a big round key with a 4.5dp metal ring.
+    val ks = 37f * settings.heightPercent / 100f
+    val kfac = if (layout == Layout.HINDI || layout == Layout.HINDI_SHIFT) 0.96f else 1f
     val keyH = ks * kfac
+    // Above 100% resize the gaps and side padding give up their space
+    // so the circle itself grows (never an ellipse: face height always
+    // follows face width for round keys, see KeyFace).
+    val over = (settings.heightPercent - 100).coerceAtLeast(0)
+    val gapDp = (2f - over * 0.05f).coerceAtLeast(0.9f)
+    val sidePadDp = if (over > 0) 2f else 4f
 
     val fullRows = remember(layout, shift, settings.numberRow, emailField, settings.language) {
         when (layout) {
@@ -227,6 +245,7 @@ fun KeyboardUi(
 
     val rowsState by rememberUpdatedState(rows)
     val biasState by rememberUpdatedState(bias)
+    val boostState by rememberUpdatedState(nextBoost)
     val callbacksState by rememberUpdatedState(callbacks)
 
     fun findKey(pos: Offset): KeyDef? {
@@ -245,8 +264,17 @@ fun KeyboardUi(
                 )
             }
             val dx = pos.x - centre.x
-            val dy = pos.y - centre.y
-            val dist = dx * dx + dy * dy
+            // Vertical distance counts a little more: rows are the
+            // classic borderline mistake, columns less so.
+            val dy = (pos.y - centre.y) * 1.15f
+            var dist = dx * dx + dy * dy
+            // Next-letter hitbox boost: a letter the dictionary expects
+            // next gets up to +16% invisible target. The visual circle
+            // stays honest; the touch area gets smarter.
+            if (key.action == KeyAction.CHAR && key.label.length == 1) {
+                val boost = boostState[key.label[0].lowercaseChar()] ?: 0f
+                if (boost > 0f) dist /= (1f + boost) * (1f + boost)
+            }
             if (dist < bestDist) {
                 bestDist = dist
                 best = key
@@ -268,31 +296,40 @@ fun KeyboardUi(
             .fillMaxWidth()
             .background(Brush.verticalGradient(listOf(plateTop, plateBottom))),
     ) {
+        // Machine plate: paper grain, bevelled edge, corner screws.
+        // The plate is a material, not a flat cream card.
+        PlateTexture(theme = theme, modifier = Modifier.matchParentSize())
         Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(theme.topBorder))
             if (voiceState != VoiceState.IDLE) {
-                VoiceWaveBar(voiceState, rmsLevel, partialText)
+                // Voice takes the exact space of toolbar + suggestions
+                // (52dp), so the keyboard never jumps taller and the
+                // app content above never bounces.
+                VoiceWaveBar(voiceState, rmsLevel, partialText) {
+                    callbacks.onToolbar(ToolbarAction.VOICE)
+                }
+            } else {
+                Toolbar(
+                    theme = theme,
+                    hindi = settings.language == Prefs.LANG_HI,
+                    panel = panel,
+                    voiceActive = false,
+                    secureField = secureField,
+                    resizeOpen = resizeOpen,
+                    onToolbar = callbacks.onToolbar,
+                )
+                SuggestionStrip(
+                    theme = theme,
+                    suggestions = suggestions,
+                    suggestionsOn = settings.suggestions,
+                    stripMessage = stripMessage,
+                    hindi = hindi,
+                    onSuggestion = callbacks.onSuggestion,
+                )
             }
-            Toolbar(
-                theme = theme,
-                hindi = settings.language == Prefs.LANG_HI,
-                panel = panel,
-                voiceActive = voiceState != VoiceState.IDLE,
-                secureField = secureField,
-                resizeOpen = resizeOpen,
-                onToolbar = callbacks.onToolbar,
-            )
-            if (resizeOpen) {
+            if (resizeOpen && voiceState == VoiceState.IDLE) {
                 ResizeBar(settings.heightPercent, callbacks.onResize)
             }
-            SuggestionStrip(
-                theme = theme,
-                suggestions = suggestions,
-                suggestionsOn = settings.suggestions,
-                stripMessage = stripMessage,
-                hindi = hindi,
-                onSuggestion = callbacks.onSuggestion,
-            )
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = if (settings.oneHand && settings.oneHandSide == "left") {
@@ -304,7 +341,10 @@ fun KeyboardUi(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth(widthFraction)
-                        .padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 11.dp),
+                        .padding(
+                            start = sidePadDp.dp, end = sidePadDp.dp,
+                            top = 2.dp, bottom = 11.dp,
+                        ),
                 ) {
                     when (panel) {
                         Panel.EMOJI -> EmojiPanel(
@@ -527,6 +567,12 @@ fun KeyboardUi(
                                                                 if (!t.swiped && held < 600) commitTrack(t)
                                                             }
                                                         }
+                                                        // The key springs back up:
+                                                        // release tick (not after
+                                                        // a cursor swipe).
+                                                        if (t.kind != 3 || !t.swiped) {
+                                                            callbacksState.onKeyRelease(t.key)
+                                                        }
                                                         refreshPressed()
                                                         change.consume()
                                                     }
@@ -545,6 +591,7 @@ fun KeyboardUi(
                                     ks = ks,
                                     kfac = kfac,
                                     keyH = keyH,
+                                    gapDp = gapDp,
                                     shift = shift,
                                     pressedIds = pressedIds,
                                     holdingId = holdingId,
@@ -601,25 +648,33 @@ private fun Toolbar(
     resizeOpen: Boolean,
     onToolbar: (ToolbarAction) -> Unit,
 ) {
-    val activeBg = Color(0xFFB98A35).copy(alpha = 0.18f)
+    val activeBg = Color(0xFFB98A35).copy(alpha = 0.22f)
+    // Slim toolbar (26dp): the keys are the hero, not the strip above
+    // them. Icons sit in shallow inset wells pressed into the plate.
+    val insetBg = if (theme.isDark) {
+        Color.White.copy(alpha = 0.06f)
+    } else {
+        Color(0xFF372A12).copy(alpha = 0.05f)
+    }
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 3.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         val iconColor = theme.toolbarIcon
-        ToolButton(ToolbarAction.CLIPBOARD, "Clipboard", activeBg, onToolbar, active = panel == Panel.CLIPBOARD) {
-            ClipboardIcon(iconColor, Modifier.size(19.dp))
+        ToolButton(ToolbarAction.CLIPBOARD, "Clipboard", activeBg, insetBg, onToolbar, active = panel == Panel.CLIPBOARD) {
+            ClipboardIcon(iconColor, Modifier.size(17.dp))
         }
-        ToolButton(ToolbarAction.EMOJI, "Emoji", activeBg, onToolbar, active = panel == Panel.EMOJI) {
-            SmileIcon(iconColor, Modifier.size(19.dp))
+        ToolButton(ToolbarAction.EMOJI, "Emoji", activeBg, insetBg, onToolbar, active = panel == Panel.EMOJI) {
+            SmileIcon(iconColor, Modifier.size(17.dp))
         }
         ToolButton(
-            ToolbarAction.VOICE, "Voice typing", activeBg, onToolbar,
+            ToolbarAction.VOICE, "Voice typing", activeBg, insetBg, onToolbar,
             active = voiceActive, dimmed = secureField,
         ) {
-            MicIcon(if (voiceActive) Ink.Gold else iconColor, Modifier.size(19.dp))
+            MicIcon(if (voiceActive) Ink.Gold else iconColor, Modifier.size(17.dp))
         }
-        ToolButton(ToolbarAction.LANG, "Switch language", activeBg, onToolbar, weight = 1.5f) {
+        ToolButton(ToolbarAction.LANG, "Switch language", activeBg, insetBg, onToolbar, weight = 1.5f) {
             Text(
                 text = if (hindi) "हिं ⇄ EN" else "EN ⇄ हिं",
                 color = iconColor,
@@ -628,17 +683,17 @@ private fun Toolbar(
                 maxLines = 1,
             )
         }
-        ToolButton(ToolbarAction.CURSOR_LEFT, "Cursor left", activeBg, onToolbar) {
-            CursorLeftIcon(iconColor, Modifier.size(19.dp))
+        ToolButton(ToolbarAction.CURSOR_LEFT, "Cursor left", activeBg, insetBg, onToolbar) {
+            CursorLeftIcon(iconColor, Modifier.size(17.dp))
         }
-        ToolButton(ToolbarAction.CURSOR_RIGHT, "Cursor right", activeBg, onToolbar) {
-            CursorRightIcon(iconColor, Modifier.size(19.dp))
+        ToolButton(ToolbarAction.CURSOR_RIGHT, "Cursor right", activeBg, insetBg, onToolbar) {
+            CursorRightIcon(iconColor, Modifier.size(17.dp))
         }
-        ToolButton(ToolbarAction.RESIZE, "Keyboard size", activeBg, onToolbar, active = resizeOpen) {
-            ResizeIcon(iconColor, Modifier.size(19.dp))
+        ToolButton(ToolbarAction.RESIZE, "Keyboard size", activeBg, insetBg, onToolbar, active = resizeOpen) {
+            ResizeIcon(iconColor, Modifier.size(17.dp))
         }
-        ToolButton(ToolbarAction.SETTINGS, "Settings", activeBg, onToolbar) {
-            SettingsIcon(iconColor, Modifier.size(19.dp))
+        ToolButton(ToolbarAction.SETTINGS, "Settings", activeBg, insetBg, onToolbar) {
+            SettingsIcon(iconColor, Modifier.size(17.dp))
         }
     }
 }
@@ -648,6 +703,7 @@ private fun androidx.compose.foundation.layout.RowScope.ToolButton(
     action: ToolbarAction,
     label: String,
     activeBg: Color,
+    insetBg: Color,
     onToolbar: (ToolbarAction) -> Unit,
     active: Boolean = false,
     dimmed: Boolean = false,
@@ -657,9 +713,9 @@ private fun androidx.compose.foundation.layout.RowScope.ToolButton(
     Box(
         modifier = Modifier
             .weight(weight)
-            .height(34.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (active) activeBg else Color.Transparent)
+            .height(26.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (active) activeBg else insetBg)
             .clickable { onToolbar(action) }
             .semantics { contentDescription = label }
             .alpha(if (dimmed) 0.35f else 1f),
@@ -708,8 +764,10 @@ private fun SuggestionStrip(
     hindi: Boolean,
     onSuggestion: (Suggestions.Item) -> Unit,
 ) {
+    // Slim strip (26dp): toolbar 28 + strip 26 = ~54dp above the keys,
+    // down from v2's 72dp flat patti. Reel feel: keys first.
     Box(
-        modifier = Modifier.fillMaxWidth().height(38.dp).padding(bottom = 3.dp),
+        modifier = Modifier.fillMaxWidth().height(26.dp).padding(bottom = 2.dp),
         contentAlignment = Alignment.Center,
     ) {
         when {
@@ -738,13 +796,13 @@ private fun SuggestionStrip(
                             .background(theme.suggBg)
                             .border(1.dp, theme.suggBorder, RoundedCornerShape(99.dp))
                             .clickable { onSuggestion(item) }
-                            .padding(horizontal = 15.dp, vertical = 5.dp),
+                            .padding(horizontal = 14.dp, vertical = 2.5.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = item.text,
                             color = theme.suggText,
-                            fontSize = if (item.isEmoji) 16.sp else 14.sp,
+                            fontSize = if (item.isEmoji) 15.sp else 13.5.sp,
                             fontFamily = if (item.isEmoji) FontFamily.Default else FontFamily.Serif,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -754,7 +812,7 @@ private fun SuggestionStrip(
             }
             else -> Text(
                 text = if (hindi) {
-                    "हिंदी layout — shift key par baaki akshar aur matra hain"
+                    "Hindi layout — the shift key holds the rest of the akshar"
                 } else {
                     "Round keys, real clack — long-press a key for symbols"
                 },
@@ -769,7 +827,12 @@ private fun SuggestionStrip(
 }
 
 @Composable
-private fun VoiceWaveBar(state: VoiceState, rmsLevel: Float, partialText: String) {
+private fun VoiceWaveBar(
+    state: VoiceState,
+    rmsLevel: Float,
+    partialText: String,
+    onStop: () -> Unit,
+) {
     var phase by remember { mutableIntStateOf(0) }
     LaunchedEffect(state) {
         while (state != VoiceState.IDLE) {
@@ -782,8 +845,16 @@ private fun VoiceWaveBar(state: VoiceState, rmsLevel: Float, partialText: String
         animationSpec = tween(90),
         label = "rms",
     )
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    // Fixed 54dp — exactly the toolbar + suggestion strip it replaces,
+    // so the keyboard height never jumps when voice starts or ends.
+    Column(
+        modifier = Modifier.fillMaxWidth().height(54.dp)
+            .padding(horizontal = 14.dp, vertical = 3.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.height(30.dp),
+        ) {
             Text(
                 text = when (state) {
                     VoiceState.CONNECTING -> "CONNECTING"
@@ -791,26 +862,26 @@ private fun VoiceWaveBar(state: VoiceState, rmsLevel: Float, partialText: String
                     else -> "LISTENING"
                 },
                 color = Ink.Gold,
-                fontSize = 11.5.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = 1.5.sp,
+                maxLines = 1,
             )
             Row(
-                modifier = Modifier.weight(1f).height(32.dp),
+                modifier = Modifier.weight(1f).height(30.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                // Breathing floor: even in silence the wave stays alive
+                // (slow sine), and real voice rises above it.
+                val breathing = 0.16f + 0.07f * sin(phase * 0.32).toFloat()
+                val shown = maxOf(level, breathing)
                 val bars = 28
                 for (i in 0 until bars) {
                     // Bell weight: centre bars rise higher, like the mockup.
                     val bell = 0.35f + 0.65f * sin(Math.PI * (i + 0.5) / bars).toFloat()
                     val wobble = 0.55f + 0.45f * abs(sin(phase * 0.9 + i * 0.55)).toFloat()
-                    val idle = if (state == VoiceState.LISTENING) {
-                        0.12f + 0.05f * sin(phase * 0.35 + i * 0.2).toFloat()
-                    } else {
-                        0.18f
-                    }
-                    val h = 4f + (level.coerceAtLeast(idle) * 24f * bell * wobble)
+                    val h = 4f + (shown * 22f * bell * wobble)
                     Box(
                         modifier = Modifier
                             .width(4.dp)
@@ -822,27 +893,28 @@ private fun VoiceWaveBar(state: VoiceState, rmsLevel: Float, partialText: String
                     )
                 }
             }
-            Text("●", color = Ink.BrandTan, fontSize = 12.sp)
-        }
-        if (partialText.isNotBlank()) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(top = 4.dp)
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(Ink.Surface.copy(alpha = 0.85f))
-                    .border(1.dp, Ink.BorderStrong, RoundedCornerShape(99.dp))
-                    .padding(horizontal = 14.dp, vertical = 5.dp),
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFB98A35).copy(alpha = 0.22f))
+                    .clickable { onStop() }
+                    .semantics { contentDescription = "Stop voice typing" },
+                contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    partialText,
-                    color = Ink.Text,
-                    fontSize = 14.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Text("✕", color = Ink.Gold, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
             }
         }
+        // Live partial words, one line, inside the reserved height.
+        Text(
+            text = partialText.ifBlank { "Speak — the machine types by itself" },
+            color = if (partialText.isBlank()) Ink.Faint2 else Ink.Gold,
+            fontSize = 12.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().height(16.dp),
+        )
     }
 }
 
@@ -1072,9 +1144,16 @@ private fun clipTimeLabel(timeMs: Long): String {
 
 // ---- keys --------------------------------------------------------------------
 
-/** Silver metal ring: conic stops from the mockup, same on every theme. */
-private fun ringBrush(): Brush = Brush.sweepGradient(
-    *arrayOf(
+/**
+ * Silver metal ring: conic stops from the mockup, rotated so the
+ * gradient starts at 215 degrees (mockup `conic-gradient(from 215deg)`)
+ * — the bright facet sits top-left, like light on a real metal ring.
+ * Compose sweep gradients always start at 3 o'clock, so the stops
+ * themselves are rotated (CSS 215deg from top = 125deg from 3 o'clock
+ * = 0.347 of a turn) with wrap-around interpolation.
+ */
+private fun ringBrush(): Brush {
+    val stops = listOf(
         0.00f to Color(0xFF7E7E7E),
         0.18f to Color(0xFFE9E9E9),
         0.38f to Color(0xFF8A8A8A),
@@ -1082,8 +1161,124 @@ private fun ringBrush(): Brush = Brush.sweepGradient(
         0.75f to Color(0xFF757575),
         0.90f to Color(0xFFDCDCDC),
         1.00f to Color(0xFF7E7E7E),
-    ),
-)
+    )
+    val shift = 125f / 360f
+    fun colorAt(pos: Float): Color {
+        val p = ((pos % 1f) + 1f) % 1f
+        for (i in 0 until stops.size - 1) {
+            val (p0, c0) = stops[i]
+            val (p1, c1) = stops[i + 1]
+            if (p in p0..p1) {
+                val t = if (p1 > p0) (p - p0) / (p1 - p0) else 0f
+                return Color(
+                    red = c0.red + (c1.red - c0.red) * t,
+                    green = c0.green + (c1.green - c0.green) * t,
+                    blue = c0.blue + (c1.blue - c0.blue) * t,
+                    alpha = 1f,
+                )
+            }
+        }
+        return stops.last().second
+    }
+    val rotated = sortedSetOf(0f, 1f)
+    stops.forEach { (pos, _) -> rotated.add((pos + shift) % 1f) }
+    return Brush.sweepGradient(
+        *rotated.map { pos -> pos to colorAt(pos - shift) }.toTypedArray(),
+    )
+}
+
+/**
+ * The machine plate's material: fine paper grain (a pre-rendered
+ * noise tile, ~5% alpha), a bevelled top edge (highlight line above,
+ * shade below) and two screw heads in the bottom corners. Flat cream
+ * was v2's "settings card" problem; this is the typewriter body.
+ */
+@Composable
+private fun PlateTexture(theme: KbTheme, modifier: Modifier = Modifier) {
+    val grain = remember {
+        val size = 192
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val rng = Random(20261224)
+        val pixels = IntArray(size * size)
+        for (i in pixels.indices) {
+            val v = rng.nextInt(256)
+            // Sparse speckle: most pixels near-invisible, a few darker.
+            val a = if (rng.nextFloat() < 0.12f) rng.nextInt(40, 110) else rng.nextInt(0, 26)
+            pixels[i] = (a shl 24) or (v shl 16) or (v shl 8) or v
+        }
+        bitmap.setPixels(pixels, 0, size, 0, 0, size, size)
+        bitmap.asImageBitmap()
+    }
+    val dark = theme.isDark
+    Canvas(modifier = modifier) {
+        // Grain tile across the whole plate.
+        val tile = grain.width.toFloat()
+        var y = 0f
+        while (y < size.height) {
+            var x = 0f
+            while (x < size.width) {
+                drawImage(
+                    image = grain,
+                    dstOffset = IntOffset(x.roundToInt(), y.roundToInt()),
+                    alpha = if (dark) 0.35f else 0.5f,
+                )
+                x += tile
+            }
+            y += tile
+        }
+        // Bevel: light catches the top edge, shade under it.
+        drawLine(
+            color = Color.White.copy(alpha = if (dark) 0.10f else 0.55f),
+            start = Offset(0f, 1.5f),
+            end = Offset(size.width, 1.5f),
+            strokeWidth = 1.5f,
+        )
+        drawLine(
+            color = Color(0xFF372A12).copy(alpha = if (dark) 0.35f else 0.14f),
+            start = Offset(0f, 4f),
+            end = Offset(size.width, 4f),
+            strokeWidth = 2f,
+        )
+        // Bottom shade so the plate has a lower edge too.
+        drawLine(
+            color = Color(0xFF372A12).copy(alpha = if (dark) 0.45f else 0.18f),
+            start = Offset(0f, size.height - 1.5f),
+            end = Offset(size.width, size.height - 1.5f),
+            strokeWidth = 2f,
+        )
+        // Screw heads, bottom corners.
+        val screwR = 4.2.dp.toPx()
+        // In the bottom padding strip, clear of the bottom-row keys.
+        val screwCentres = listOf(
+            Offset(9.dp.toPx(), size.height - 6.5.dp.toPx()),
+            Offset(size.width - 9.dp.toPx(), size.height - 6.5.dp.toPx()),
+        )
+        screwCentres.forEachIndexed { index, centre ->
+            drawCircle(
+                color = if (dark) Color(0xFF454C5E) else Color(0xFFC9BFA6),
+                radius = screwR,
+                center = centre,
+            )
+            drawCircle(
+                color = Color(0xFF372A12).copy(alpha = 0.35f),
+                radius = screwR,
+                center = centre,
+                style = Stroke(width = 1f),
+            )
+            // Slot, each screw turned a little differently.
+            val angle = if (index == 0) 0.6f else -0.9f
+            val dx = kotlin.math.cos(angle) * screwR * 0.72f
+            val dy = kotlin.math.sin(angle) * screwR * 0.72f
+            drawLine(
+                color = Color(0xFF372A12).copy(alpha = 0.55f),
+                start = Offset(centre.x - dx, centre.y - dy),
+                end = Offset(centre.x + dx, centre.y + dy),
+                strokeWidth = 1.6f,
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+}
 
 @Composable
 private fun KeyRow(
@@ -1092,6 +1287,7 @@ private fun KeyRow(
     ks: Float,
     kfac: Float,
     keyH: Float,
+    gapDp: Float,
     shift: ShiftState,
     pressedIds: Set<String>,
     holdingId: String?,
@@ -1106,12 +1302,21 @@ private fun KeyRow(
         val isHomeRow = row.size == 9 && row.first().id == "c_a"
         val sidePad = if (isHomeRow) (ks * 0.55f).dp else 0.dp
         val innerWidth = maxWidth - sidePad * 2
+        // True cell width: gaps come out first, then weights share the
+        // rest. (v2 ignored the gaps here and then shrank the face a
+        // second time — the hidden shrink that made keys look small.)
+        val available = innerWidth.value - gapDp * (row.size - 1)
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = sidePad),
-            horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+            horizontalArrangement = Arrangement.spacedBy(gapDp.dp),
         ) {
-            row.forEach { key ->
-                val cellWidth = innerWidth * (key.weight / totalWeight)
+            row.forEachIndexed { index, key ->
+                val cellWidth = available * (key.weight / totalWeight)
+                // Sympathetic tremor: a pressed neighbour makes this key
+                // shiver a little, like linkage bars on a real machine.
+                val neighbourPressed =
+                    (index > 0 && row[index - 1].id in pressedIds) ||
+                        (index < row.lastIndex && row[index + 1].id in pressedIds)
                 Box(
                     modifier = Modifier
                         .weight(key.weight)
@@ -1129,11 +1334,13 @@ private fun KeyRow(
                     KeyFace(
                         theme = theme,
                         key = key,
-                        cellWidthDp = cellWidth.value,
+                        cellWidthDp = cellWidth,
+                        gapDp = gapDp,
                         ks = ks,
                         kfac = kfac,
                         keyH = keyH,
                         pressed = key.id in pressedIds,
+                        neighbourPressed = neighbourPressed,
                         holding = key.id == holdingId,
                         shift = shift,
                         waveChar = waveChar,
@@ -1150,10 +1357,12 @@ private fun KeyFace(
     theme: KbTheme,
     key: KeyDef,
     cellWidthDp: Float,
+    gapDp: Float,
     ks: Float,
     kfac: Float,
     keyH: Float,
     pressed: Boolean,
+    neighbourPressed: Boolean,
     holding: Boolean,
     shift: ShiftState,
     waveChar: Char?,
@@ -1161,28 +1370,68 @@ private fun KeyFace(
 ) {
     val density = LocalDensity.current
     val ring = remember { ringBrush() }
-    val pressFraction by animateFloatAsState(
-        targetValue = if (pressed) 1f else 0f,
-        animationSpec = if (pressed) {
-            tween(durationMillis = 45)
-        } else {
-            spring(dampingRatio = 0.55f, stiffness = 1100f)
-        },
-        label = "press",
-    )
-    // Possessed-mode wave: this key rises on its turn, then settles.
-    val waveOffset = remember { Animatable(0f) }
-    val isWaveTarget = waveChar != null && (
-        (key.action == KeyAction.CHAR && key.label.length == 1 &&
-            key.label[0].lowercaseChar() == waveChar) ||
-            (key.action == KeyAction.SPACE && waveChar == ' ')
-        )
-    LaunchedEffect(waveTick) {
-        if (isWaveTarget && waveTick > 0) {
-            waveOffset.animateTo(-8f, tween(durationMillis = 140))
-            waveOffset.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 700f))
+    val heavy = key.action == KeyAction.SPACE || key.action == KeyAction.SHIFT ||
+        key.action == KeyAction.BACKSPACE || key.action == KeyAction.ENTER
+
+    // Committed stroke: every press is a full typewriter stroke —
+    // plunge (~44 ms), dwell at the bottom (~46 ms), spring return —
+    // even if the finger lifts early. A half-pressed key never shows.
+    // Heavy keys (space/shift/back/enter) stroke a little slower.
+    val press = remember { Animatable(0f) }
+    var downAtMs by remember { mutableStateOf(0L) }
+    LaunchedEffect(pressed) {
+        val plungeMs = if (heavy) 56 else 44
+        val dwellMs = if (heavy) 54L else 46L
+        if (pressed) {
+            downAtMs = System.currentTimeMillis()
+            press.animateTo(
+                1f,
+                tween(plungeMs, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)),
+            )
+        } else if (press.value > 0f || downAtMs > 0L) {
+            // Finish the plunge if the finger beat it, hold the dwell,
+            // then spring back with a visible overshoot.
+            if (press.value < 1f) {
+                press.animateTo(1f, tween(30, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)))
+            }
+            val elapsed = System.currentTimeMillis() - downAtMs
+            val dwellLeft = plungeMs + dwellMs - elapsed
+            if (dwellLeft > 0) delay(dwellLeft)
+            press.animateTo(0f, spring(dampingRatio = 0.45f, stiffness = 900f))
+            downAtMs = 0L
         }
     }
+    val pressFraction = press.value
+
+    // Possessed-mode wave: this key leaps up and grows on its turn.
+    // Matches letters, digits, punctuation, space and Hindi keys
+    // (by label or by matra output), so Hindi/digit voice waves too.
+    val wave = remember { Animatable(0f) }
+    val isWaveTarget = waveChar != null && when {
+        key.action == KeyAction.SPACE -> waveChar == ' '
+        key.action == KeyAction.ENTER -> waveChar == '\n'
+        key.label.length == 1 ->
+            key.label[0].lowercaseChar() == waveChar ||
+                key.output.length == 1 && key.output[0] == waveChar
+        else -> key.output.length == 1 && key.output[0] == waveChar
+    }
+    LaunchedEffect(waveTick) {
+        if (isWaveTarget && waveTick > 0) {
+            wave.animateTo(1f, tween(durationMillis = 150))
+            wave.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 700f))
+        }
+    }
+
+    // Neighbour tremor: small shiver while an adjacent key is down.
+    val tremor = remember { Animatable(0f) }
+    LaunchedEffect(neighbourPressed) {
+        if (neighbourPressed && !pressed) {
+            tremor.snapTo(0f)
+            tremor.animateTo(1f, tween(durationMillis = 55))
+            tremor.animateTo(0f, spring(dampingRatio = 0.35f, stiffness = 1400f))
+        }
+    }
+
     // Long-press holding ring progress (280ms to popup).
     val holdProgress = remember { Animatable(0f) }
     LaunchedEffect(holding) {
@@ -1195,42 +1444,65 @@ private fun KeyFace(
     }
 
     val wide = key.weight > 1.05f
-    val maxFaceW = ks * kfac * key.weight
-    val faceWidth = minOf(cellWidthDp - 3.5f, maxFaceW).coerceAtLeast(20f)
+    // Face = the whole cell (no second shrink). At big resize the face
+    // may lean into the gap a little so the circle truly grows.
+    val maxFaceW = if (wide) {
+        minOf(cellWidthDp, ks * kfac * key.weight * 1.35f)
+    } else {
+        ks * kfac * key.weight
+    }
+    val faceWidth = minOf(cellWidthDp + gapDp * 0.8f, maxFaceW).coerceAtLeast(20f)
     // Circle always: height follows width when the cell is narrow
-    // (118% resize / one-hand), so keys never turn into ellipses.
+    // (one-hand), so keys never turn into ellipses.
     val faceHeight = if (wide) keyH else minOf(keyH, faceWidth)
-    val shape = if (wide) RoundedCornerShape(17.dp) else CircleShape
-    val innerShape = if (wide) RoundedCornerShape(14.dp) else CircleShape
+    val shape = if (wide) RoundedCornerShape(19.dp) else CircleShape
+    val innerShape = if (wide) RoundedCornerShape(15.dp) else CircleShape
     val active = key.action == KeyAction.SHIFT && shift != ShiftState.OFF
     val faceTop = if (active) Color(0xFFF4CF7D) else theme.keyFaceTop
     val faceBottom = if (active) Color(0xFFDFAE4E) else theme.keyFaceBottom
     val inkColor = if (active) Color(0xFF3A2A08) else theme.keyText
     val isSpace = key.action == KeyAction.SPACE
-    val pressScale = 1f - pressFraction * if (isSpace) 0.015f else 0.04f
+    // Deep press: drop ~4dp, scale ~0.92 (space a touch gentler).
+    val pressScale = 1f - pressFraction * if (isSpace) 0.04f else 0.08f
+    val waveScale = 1f + wave.value * 0.12f
     val pressDropPx = with(density) {
-        ((if (isSpace) 3f else 2.5f) * pressFraction).dp.toPx()
+        ((if (isSpace) 4.5f else 4f) * pressFraction).dp.toPx()
     }
-    val wavePx = with(density) { waveOffset.value.dp.toPx() }
+    val wavePx = with(density) { (-10f * wave.value).dp.toPx() }
+    val tremorPx = with(density) { (0.7f * tremor.value).dp.toPx() }
 
     Box(contentAlignment = Alignment.Center) {
-        // Key shadow: the gap under a real key, closing as it presses.
+        // Blurred key shadow: a soft radial pool under the key that
+        // tightens and fades as the key sinks — the gap closing.
+        val shadowAlpha = 0.38f * (1f - pressFraction * 0.75f)
         Box(
             modifier = Modifier
                 .offset {
                     IntOffset(
                         0,
-                        ((1f - pressFraction) * with(density) { 3.5.dp.toPx() } + wavePx).roundToInt(),
+                        ((1f - pressFraction) * with(density) { 4.dp.toPx() } +
+                            wavePx + tremorPx).roundToInt(),
                     )
                 }
-                .size(faceWidth.dp, faceHeight.dp)
+                .size((faceWidth + 9f).dp, (faceHeight + 9f).dp)
                 .clip(shape)
-                .background(Color(0xFF372A12).copy(alpha = 0.4f * (1f - pressFraction * 0.8f))),
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFF372A12).copy(alpha = shadowAlpha),
+                            Color(0xFF372A12).copy(alpha = shadowAlpha * 0.45f),
+                            Color.Transparent,
+                        ),
+                        radius = with(density) {
+                            (maxOf(faceWidth, faceHeight) * 0.62f).dp.toPx()
+                        },
+                    ),
+                ),
         )
         Box(
             modifier = Modifier
-                .offset { IntOffset(0, (pressDropPx + wavePx).roundToInt()) }
-                .scale(pressScale)
+                .offset { IntOffset(0, (pressDropPx + wavePx + tremorPx).roundToInt()) }
+                .scale(pressScale * waveScale)
                 .size(faceWidth.dp, faceHeight.dp)
                 .clip(shape)
                 .background(ring),
@@ -1239,7 +1511,8 @@ private fun KeyFace(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(3.dp)
+                    // 4.5dp metal ring (v2: 3dp hairline).
+                    .padding(4.5.dp)
                     .clip(innerShape)
                     .background(
                         Brush.radialGradient(
@@ -1254,22 +1527,38 @@ private fun KeyFace(
                     .border(1.dp, Color(0xFF5A4B2D).copy(alpha = 0.25f), innerShape),
                 contentAlignment = Alignment.Center,
             ) {
+                // Domed face: inset top highlight + bottom shade, so the
+                // ivory disc bulges like a real keycap instead of lying flat.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.White.copy(alpha = if (theme.isDark) 0.16f else 0.55f),
+                                0.38f to Color.Transparent,
+                                0.68f to Color.Transparent,
+                                1.0f to Color(0xFF785F32).copy(
+                                    alpha = if (theme.isDark) 0.30f else 0.22f,
+                                ),
+                            ),
+                        ),
+                )
                 when (key.action) {
                     KeyAction.SHIFT -> Box(contentAlignment = Alignment.Center) {
-                        ShiftIcon(inkColor, Modifier.size(16.dp))
+                        ShiftIcon(inkColor, Modifier.size(17.dp))
                         if (shift == ShiftState.CAPS) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
-                                    .offset(y = 11.dp)
+                                    .offset(y = 12.dp)
                                     .size(5.dp)
                                     .clip(CircleShape)
                                     .background(inkColor),
                             )
                         }
                     }
-                    KeyAction.BACKSPACE -> BackspaceIcon(inkColor, Modifier.size(16.dp))
-                    KeyAction.ENTER -> EnterIcon(inkColor, Modifier.size(16.dp))
+                    KeyAction.BACKSPACE -> BackspaceIcon(inkColor, Modifier.size(17.dp))
+                    KeyAction.ENTER -> EnterIcon(inkColor, Modifier.size(17.dp))
                     KeyAction.SPACE -> Text(
                         text = key.label,
                         color = inkColor,
@@ -1282,7 +1571,7 @@ private fun KeyFace(
                         text = key.label,
                         color = inkColor,
                         fontSize = when {
-                            key.small -> 11.sp
+                            key.small -> 11.5.sp
                             key.hindi && key.label.length > 2 -> (ks * 0.36f).sp
                             key.hindi -> (ks * 0.44f).sp
                             else -> (ks * 0.42f).sp

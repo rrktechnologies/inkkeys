@@ -31,6 +31,8 @@ object Prefs {
     // settings changes and skip the full reload for them.
     const val KEY_TAP_DOTS = "tap_dots"
     const val KEY_TAP_BIAS = "tap_bias"
+    // One-time "Tap Map is learning" toast flag (shown after 50 taps).
+    const val KEY_TAPMAP_TOAST = "tapmap_toast_shown"
     const val KEY_RECENT_EMOJI = "recent_emoji"
     const val KEY_CLIP_HISTORY = "clip_history"
 

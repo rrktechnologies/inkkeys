@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -203,7 +204,7 @@ private fun InkKeysApp(askMicOnStart: Boolean) {
                 }
                 Spacer(Modifier.height(24.dp))
                 Text(
-                    "InkKeys v2.0.0 · Atollix Global",
+                    "InkKeys v3.0.0 · Atollix Global",
                     color = Ink.Faint,
                     fontSize = 13.sp,
                     modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -223,15 +224,17 @@ private fun LogoKey(sizeDp: Int = 84, letter: String = "I", theme: KbTheme = The
             .size(sizeDp.dp)
             .clip(CircleShape)
             .background(
+                // Same 215-degree ring as the keyboard keys.
                 Brush.sweepGradient(
                     *arrayOf(
-                        0.00f to Color(0xFF7E7E7E),
-                        0.18f to Color(0xFFE9E9E9),
-                        0.38f to Color(0xFF8A8A8A),
-                        0.55f to Color(0xFFF2F2F2),
-                        0.75f to Color(0xFF757575),
-                        0.90f to Color(0xFFDCDCDC),
-                        1.00f to Color(0xFF7E7E7E),
+                        0.000f to Color(0xFFB2B2B2),
+                        0.097f to Color(0xFF757575),
+                        0.247f to Color(0xFFDCDCDC),
+                        0.347f to Color(0xFF7E7E7E),
+                        0.527f to Color(0xFFE9E9E9),
+                        0.727f to Color(0xFF8A8A8A),
+                        0.897f to Color(0xFFF2F2F2),
+                        1.000f to Color(0xFFB2B2B2),
                     ),
                 ),
             ),
@@ -396,28 +399,9 @@ private fun HomeTab(refreshTick: Int, onThemes: () -> Unit) {
         Title("Try it here")
         Sub("Tap the paper and type. Sound on for the full feel.")
         Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
+        TypewriterPaper(
             value = tryText,
             onValueChange = { tryText = it },
-            placeholder = {
-                Text("Dear friend,", color = Ink.BrandTan, fontFamily = FontFamily.Monospace)
-            },
-            modifier = Modifier.fillMaxWidth().height(110.dp),
-            shape = RoundedCornerShape(8.dp),
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = Color(0xFFFFFDF6),
-                unfocusedContainerColor = Color(0xFFFBF3DF),
-                focusedTextColor = Color(0xFF26221C),
-                unfocusedTextColor = Color(0xFF26221C),
-                cursorColor = Color(0xFF26221C),
-                focusedIndicatorColor = Ink.BorderStrong,
-                unfocusedIndicatorColor = Ink.Border,
-            ),
-            textStyle = androidx.compose.ui.text.TextStyle(
-                fontFamily = FontFamily.Monospace,
-                fontSize = 17.sp,
-                lineHeight = 24.sp,
-            ),
         )
     }
     Spacer(Modifier.height(16.dp))
@@ -433,6 +417,133 @@ private fun HomeTab(refreshTick: Int, onThemes: () -> Unit) {
     }
     Spacer(Modifier.height(16.dp))
     LightButton("Pick your machine — Themes", onThemes)
+}
+
+/**
+ * The companion paper: ruled sheet with a red margin line and the
+ * InkKeys stamp, sitting in a carriage roller with end knobs — the
+ * mockup's paper, back in the app. Text line-height matches the
+ * ruled lines (32dp) so typed words sit on the lines.
+ */
+@Composable
+private fun TypewriterPaper(value: String, onValueChange: (String) -> Unit) {
+    Column {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(140.dp)
+                .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFFFFFDF6), Color(0xFFFBF3DF)),
+                    ),
+                )
+                .border(
+                    1.dp, Ink.Border,
+                    RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp),
+                ),
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val lineGap = 32.dp.toPx()
+                var y = lineGap
+                while (y < size.height) {
+                    drawLine(
+                        color = Color(0xFF788CAA).copy(alpha = 0.28f),
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = 1.dp.toPx(),
+                    )
+                    y += lineGap
+                }
+                // Red margin line — the bell rings near here.
+                drawLine(
+                    color = Color(0xFFC65A50).copy(alpha = 0.45f),
+                    start = Offset(40.dp.toPx(), 0f),
+                    end = Offset(40.dp.toPx(), size.height),
+                    strokeWidth = 1.5.dp.toPx(),
+                )
+            }
+            Text(
+                "InkKeys",
+                color = Ink.BrandTan,
+                fontFamily = FontFamily.Serif,
+                fontSize = 11.sp,
+                letterSpacing = 3.sp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 9.dp, end = 13.dp),
+            )
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValueChange,
+                placeholder = {
+                    Text(
+                        "Dear friend,",
+                        color = Ink.BrandTan,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 17.sp,
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 40.dp),
+                shape = RoundedCornerShape(0.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    focusedTextColor = Color(0xFF26221C),
+                    unfocusedTextColor = Color(0xFF26221C),
+                    cursorColor = Color(0xFF26221C),
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                ),
+                textStyle = androidx.compose.ui.text.TextStyle(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 17.sp,
+                    lineHeight = 32.sp,
+                ),
+            )
+        }
+        // Carriage: roller bar with a knob at each end.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(20.dp)
+                .offset(y = (-2).dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CarriageKnob()
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xFF57534C), Color(0xFF2E2B27),
+                                Color(0xFF45413B), Color(0xFF201D1A),
+                            ),
+                        ),
+                    ),
+            )
+            CarriageKnob()
+        }
+    }
+}
+
+@Composable
+private fun CarriageKnob() {
+    Box(
+        modifier = Modifier
+            .size(17.dp)
+            .clip(CircleShape)
+            .background(
+                Brush.radialGradient(
+                    listOf(Color(0xFF6D675E), Color(0xFF2C2925), Color(0xFF171512)),
+                ),
+            ),
+    )
 }
 
 @Composable
@@ -739,8 +850,20 @@ private fun SettingsTab(
                 )
             } else {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    // Key-grid overlay (10 columns x 4 rows, like the
+                    // keyboard) so the dots read as "where on the keys
+                    // my thumbs land", not random specks.
+                    val gridColor = Ink.Border.copy(alpha = 0.8f)
+                    for (col in 1 until 10) {
+                        val x = size.width * col / 10f
+                        drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), 1f)
+                    }
+                    for (row in 1 until 4) {
+                        val y = size.height * row / 4f
+                        drawLine(gridColor, Offset(0f, y), Offset(size.width, y), 1f)
+                    }
                     drawLine(
-                        color = Ink.Border,
+                        color = Ink.BorderStrong,
                         start = Offset(size.width / 2, 0f),
                         end = Offset(size.width / 2, size.height),
                         strokeWidth = 2f,
@@ -804,14 +927,21 @@ private fun testBuzz(context: Context, level: Int) {
     }
     val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
     val amp = when (level) {
-        1 -> 80
-        2 -> 120
-        else -> 180
+        1 -> 90
+        2 -> 150
+        else -> 210
     }
+    // Same two-part "thak" waveform the keys use, a little stronger.
+    val strikeMs = (baseMs * 1.2f).toLong().coerceAtLeast(2L)
+    val settleMs = (baseMs * 0.8f).toLong().coerceAtLeast(2L)
     val effect = if (vibrator.hasAmplitudeControl()) {
-        VibrationEffect.createOneShot((baseMs * 1.6f).toLong().coerceAtLeast(1L), amp)
+        VibrationEffect.createWaveform(
+            longArrayOf(0, strikeMs, 24, settleMs),
+            intArrayOf(0, amp, 0, amp / 2),
+            -1,
+        )
     } else {
-        VibrationEffect.createOneShot((baseMs * 1.6f).toLong().coerceAtLeast(1L), VibrationEffect.DEFAULT_AMPLITUDE)
+        VibrationEffect.createWaveform(longArrayOf(0, strikeMs, 24, settleMs), -1)
     }
     vibrator.vibrate(effect)
 }

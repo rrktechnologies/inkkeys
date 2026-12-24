@@ -8,8 +8,15 @@ By **Atollix Global**.
 
 ## Features
 
-- **Round typewriter keys** — cream plate, ivory faces, silver rings,
-  press-down animation with a spring settle and preview bubble
+- **Big round typewriter keys** — ~36dp ivory faces in thick 4.5dp
+  silver rings (215° conic shine) on a grained machine plate with
+  bevel and corner screws; every press is a committed stroke
+  (plunge → dwell → spring return, ~4dp drop), neighbours tremble,
+  preview bubble on top
+- **Heavy original sound** — five synthesized 3-layer clacks
+  (strike + platen thock + mechanism tail, ~220 ms, never the same
+  variant twice in a row), deep space thock, key-release tick,
+  margin bell at −3 dB; first tap never silent
 - **English + full Hindi (Devanagari)** — every akshar and matra:
   the shift layer carries श ष स ह, क्ष त्र ज्ञ, vowels and
   ु ू ृ े ै ो ौ ं ः ँ ् ़; grapheme-safe backspace
@@ -17,22 +24,24 @@ By **Atollix Global**.
   resize, settings
 - **Keyboard size 80–118%**, one-hand mode (left/right), optional
   number row
-- **Original sounds** — clack, space thock, backspace and margin bell,
-  synthesized by us (no recordings, nothing copyrighted)
-- **Vibration levels** — Off / Light / Medium / Strong
+- **Vibration levels** — Off / Light / Medium / Strong, as a two-part
+  strike-and-settle waveform (a machine "thak", not a phone buzz)
 - **Suggestions** — offline English (700+ words) and Hindi (100+ words)
-  dictionary, emoji suggestions (type "love", get ❤️), tap replaces
-  the current word
+  dictionary, emoji suggestions on prefix too (type "lov", get ❤️;
+  Hindi words included), tap replaces the current word
 - **Clipboard history** — last 12 copies, paste/delete, on-device only
 - **Emoji panel** — 8 categories + Recent
 - **Long-press symbols** — slide-select popup (à á â, क़ क्ष ज्ञ, digits…)
 - **Space-swipe cursor**, double-space period, auto-capital with a
   gold armed shift key
-- **Tap Map** — learns where your thumbs really land so borderline taps
-  pick the letter you meant; dots visible in Settings, all on-device
-- **Voice typing, possessed mode** — tap the mic, speak, watch the wave
-  bar dance with your voice, and the keys wave and type by themselves
-  (uses your phone's speech service; Hindi voice in Hindi mode)
+- **Tap Map + next-letter hitbox** — learns where your thumbs really
+  land, and likely next letters get a bigger invisible target, so
+  borderline taps pick the letter you meant; dots on a key-grid in
+  Settings, all on-device
+- **Voice typing, possessed mode** — tap the mic and speak: words type
+  live as you talk, their keys leap (Hindi and digits too), the wave
+  breathes with your voice, bell at the end (uses your phone's speech
+  service; Hindi voice in Hindi mode)
 - **4 themes** — Cream Classic, Midnight Ink, Sage, Rosewood
 
 ## Privacy

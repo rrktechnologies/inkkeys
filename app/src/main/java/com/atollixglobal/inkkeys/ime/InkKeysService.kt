@@ -96,6 +96,7 @@ class InkKeysService :
     private var partialText by mutableStateOf("")
     private var waveChar by mutableStateOf<Char?>(null)
     private var waveTick by mutableIntStateOf(0)
+    private var nextBoost by mutableStateOf<Map<Char, Float>>(emptyMap())
     private var clipHistory by mutableStateOf<List<Prefs.ClipItem>>(emptyList())
     private var recentEmoji by mutableStateOf<List<String>>(emptyList())
     private var resizeOpen by mutableStateOf(false)
@@ -116,6 +117,10 @@ class InkKeysService :
     private var lastSpaceMs = 0L
     private var suppressAutoCap = false
     private var voiceCancelled = false
+    // Voice partials are typed live as composing text (the machine
+    // types while you speak); the final result replaces them, so a
+    // recognizer correction never duplicates text.
+    private var lastPartial = ""
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
         // Only reload what actually changed. The old listener reloaded
@@ -213,12 +218,21 @@ class InkKeysService :
                     waveChar = waveChar,
                     waveTick = waveTick,
                     bias = if (settings.tapMap && !secureField) biasCache else emptyMap(),
+                    nextBoost = if (secureField) emptyMap() else nextBoost,
                     clipHistory = clipHistory,
                     recentEmoji = recentEmoji,
                     resizeOpen = resizeOpen,
                     windowShown = windowShown,
                     callbacks = KbCallbacks(
                         onKey = ::handleKey,
+                        onKeyRelease = {
+                            // Tick during the spring return, not on
+                            // top of the press clack.
+                            scope.launch {
+                                delay(70)
+                                feedback(Feedback.RELEASE)
+                            }
+                        },
                         onKeyRepeat = ::handleKeyRepeat,
                         onAltPick = ::handleAltPick,
                         onPopupOpen = { feedback(Feedback.POPUP) },
@@ -416,6 +430,15 @@ class InkKeysService :
      */
     private fun recordTap(key: KeyDef, dxFrac: Float, dyFrac: Float, normX: Float, normY: Float) {
         Prefs.updateBias(biasCache, key.id, dxFrac, dyFrac)
+        // Make Tap Map visible: once it has seen 50 real taps, say so
+        // on the keyboard itself (once ever, not every session).
+        val totalTaps = biasCache.values.sumOf { it.count }
+        if (totalTaps >= 50 &&
+            !Prefs.prefs(this).getBoolean(Prefs.KEY_TAPMAP_TOAST, false)
+        ) {
+            Prefs.put(this, Prefs.KEY_TAPMAP_TOAST, true)
+            showToast("Tap Map is learning your thumbs — see it in Settings")
+        }
         tapDotsCache.add(Prefs.TapDot(normX, normY, key.label))
         while (tapDotsCache.size > Prefs.MAX_DOTS) tapDotsCache.removeAt(0)
         tapsSinceFlush++
@@ -681,10 +704,14 @@ class InkKeysService :
         // starter pill would inject "word + space" into the address.
         if (secureField || emailField || !settings.suggestions || layout == Layout.SYMBOLS) {
             suggestions = emptyList()
+            nextBoost = emptyMap()
             return
         }
         val hindi = settings.language == Prefs.LANG_HI
-        suggestions = Suggestions.suggest(currentWord(), hindi)
+        val word = currentWord()
+        suggestions = Suggestions.suggest(word, hindi)
+        // Likely next letters get a bigger invisible hitbox.
+        nextBoost = Suggestions.nextLetterBoost(word, hindi)
     }
 
     // ---- field types ---------------------------------------------------------
@@ -759,7 +786,7 @@ class InkKeysService :
 
     private enum class Feedback(
         val vibMultiplier: Float,
-        val soundKind: Int, // 0 clack, 1 back, 2 space, 3 bell
+        val soundKind: Int, // 0 clack, 1 back, 2 space, 3 bell, 4 release, 5 soft clack
         val pitch: Float = 1f,
     ) {
         CLACK(1.0f, 0),
@@ -773,6 +800,10 @@ class InkKeysService :
         POPUP(1.4f, 0, 1.08f),
         CURSOR(0.5f, -1),
         VOICE_START(1.4f, -1),
+        // Key coming back up: soft tick, no buzz of its own.
+        RELEASE(0f, 4),
+        // Possessed voice typing while the mic listens.
+        VOICE_CLACK(0.6f, 5),
     }
 
     private fun feedback(kind: Feedback) {
@@ -783,6 +814,8 @@ class InkKeysService :
                 1 -> sounds.backspace()
                 2 -> sounds.space()
                 3 -> sounds.bell()
+                4 -> sounds.keyRelease()
+                5 -> sounds.clackSoft()
             }
         }
         val baseMs = when (settings.vibLevel) {
@@ -791,23 +824,34 @@ class InkKeysService :
             3 -> 26L
             else -> 0L
         }
-        if (baseMs > 0) {
-            val ms = (baseMs * kind.vibMultiplier).roundToLong().coerceAtLeast(1L)
+        if (baseMs > 0 && kind.vibMultiplier > 0f) {
             val baseAmp = when (settings.vibLevel) {
-                1 -> 80
-                2 -> 120
-                else -> 180
+                1 -> 90
+                2 -> 150
+                else -> 210
             }
             val amp = if (kind == Feedback.SPACE || kind == Feedback.BELL) {
-                (baseAmp + 30).coerceAtMost(255)
+                (baseAmp + 35).coerceAtMost(255)
             } else {
                 baseAmp
             }
             val vibrator = vibrator ?: return
+            // Typewriter "thak" is two-part: the strike, a breath, then
+            // the mechanism settling. A waveform double-tap feels like
+            // a machine; a single one-shot feels like a phone buzz.
+            val strikeMs = (baseMs * kind.vibMultiplier * 0.75f).roundToLong().coerceAtLeast(2L)
+            val settleMs = (baseMs * kind.vibMultiplier * 0.5f).roundToLong().coerceAtLeast(2L)
             val effect = if (vibrator.hasAmplitudeControl()) {
-                VibrationEffect.createOneShot(ms, amp)
+                VibrationEffect.createWaveform(
+                    longArrayOf(0, strikeMs, 24, settleMs),
+                    intArrayOf(0, amp, 0, (amp * 0.5f).roundToLong().toInt().coerceAtLeast(1)),
+                    -1,
+                )
             } else {
-                VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE)
+                VibrationEffect.createWaveform(
+                    longArrayOf(0, strikeMs, 24, settleMs),
+                    -1,
+                )
             }
             vibrator.vibrate(effect)
         }
@@ -847,9 +891,19 @@ class InkKeysService :
         }
         voiceCancelled = false
         partialText = ""
+        lastPartial = ""
         rmsLevel = 0f
         voiceState = VoiceState.CONNECTING
         rec.startListening(intent)
+    }
+
+    /** Remove live partial (composing) text without committing it. */
+    private fun clearPartialComposing() {
+        if (lastPartial.isNotEmpty()) {
+            currentInputConnection?.setComposingText("", 1)
+            currentInputConnection?.finishComposingText()
+        }
+        lastPartial = ""
     }
 
     private fun stopVoice(cancel: Boolean) {
@@ -857,9 +911,11 @@ class InkKeysService :
         voiceCancelled = cancel
         recognizer?.stopListening()
         if (cancel) {
+            clearPartialComposing()
             voiceState = VoiceState.IDLE
             partialText = ""
             rmsLevel = 0f
+            waveChar = null
         }
     }
 
@@ -873,10 +929,15 @@ class InkKeysService :
         }
 
         override fun onRmsChanged(rmsdB: Float) {
-            // rmsdB is roughly -2..10; normalize and smooth (fast attack,
-            // slower release) so the wave bars dance with the voice.
-            val level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-            rmsLevel = maxOf(level, rmsLevel * 0.72f)
+            // rmsdB is roughly -2..10; normalize with asymmetric
+            // smoothing — rise fast with the voice, fall slowly — so
+            // the wave breathes instead of jittering.
+            val level = ((rmsdB + 2f) / 12f).coerceIn(0.12f, 1f)
+            rmsLevel = if (level > rmsLevel) {
+                rmsLevel + (level - rmsLevel) * 0.65f
+            } else {
+                rmsLevel + (level - rmsLevel) * 0.12f
+            }
         }
 
         override fun onBufferReceived(buffer: ByteArray?) {}
@@ -889,6 +950,8 @@ class InkKeysService :
             voiceState = VoiceState.IDLE
             partialText = ""
             rmsLevel = 0f
+            waveChar = null
+            clearPartialComposing()
             if (voiceCancelled) return
             stripMessage = when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH -> "Did not catch that — try again"
@@ -904,53 +967,135 @@ class InkKeysService :
             voiceState = VoiceState.IDLE
             partialText = ""
             rmsLevel = 0f
-            if (voiceCancelled) return
+            if (voiceCancelled) {
+                clearPartialComposing()
+                return
+            }
             val text = results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()
                 ?.trim()
                 .orEmpty()
             if (text.isEmpty()) {
+                clearPartialComposing()
                 stripMessage = "Did not catch that — try again"
                 return
             }
             stripMessage = null
-            typePossessed(text)
+            if (lastPartial.isNotEmpty()) {
+                // The machine already typed this live as composing
+                // text; the final result simply replaces it (plus the
+                // margin bell). No replay, no duplicate.
+                val sentence = capitalised(text)
+                lastPartial = ""
+                commit("$sentence ")
+                feedback(Feedback.BELL)
+                waveSweep(sentence)
+                if (shift == ShiftState.ON) shift = ShiftState.OFF
+                maybeAutoShift()
+                updateSuggestions()
+            } else {
+                // No partials arrived on this phone: full possessed
+                // type-out, keys waving as each letter lands.
+                typePossessed(text)
+            }
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
+            if (voiceCancelled) return
             val text = partialResults
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()
-            if (!text.isNullOrBlank()) partialText = text
+                ?.trim()
+                .orEmpty()
+            if (text.isBlank() || text == lastPartial) return
+            partialText = text
+            // Live possessed typing: new words land in the text field
+            // as composing text while the user is still speaking, and
+            // their keys leap. A recognizer revision just replaces the
+            // composing text — nothing already committed can duplicate.
+            val previous = lastPartial
+            lastPartial = text
+            currentInputConnection?.setComposingText(capitalised(text), 1)
+            val diff = if (text.startsWith(previous)) {
+                text.substring(previous.length)
+            } else {
+                text.takeLast(6)
+            }
+            waveClusters(diff, soft = true)
         }
 
         override fun onEvent(eventType: Int, params: Bundle?) {}
+    }
+
+    private fun capitalised(text: String): String =
+        if (text.firstOrNull()?.isLowerCase() == true) {
+            text.replaceFirstChar { it.uppercaseChar() }
+        } else {
+            text
+        }
+
+    /** Wave the keys for each grapheme cluster in [text] (no commit). */
+    private fun waveClusters(text: String, soft: Boolean) {
+        val clusters = graphemeClusters(text).takeLast(14)
+        if (clusters.isEmpty()) return
+        possessedJob?.cancel()
+        possessedJob = scope.launch {
+            for (cluster in clusters) {
+                waveChar = cluster.firstOrNull()?.lowercaseChar()
+                waveTick++
+                feedback(
+                    when {
+                        cluster == " " -> Feedback.SPACE
+                        soft -> Feedback.VOICE_CLACK
+                        else -> Feedback.CLACK
+                    },
+                )
+                delay(clusterDelay(cluster))
+            }
+            waveChar = null
+        }
+    }
+
+    /** A quick celebratory ripple over the finished sentence's tail. */
+    private fun waveSweep(sentence: String) {
+        waveClusters(sentence.takeLast(10), soft = false)
+    }
+
+    private fun graphemeClusters(text: String): List<String> {
+        // Grapheme clusters, so Devanagari matras land whole.
+        val out = mutableListOf<String>()
+        val iterator = BreakIterator.getCharacterInstance()
+        iterator.setText(text)
+        var start = iterator.first()
+        var end = iterator.next()
+        while (end != BreakIterator.DONE) {
+            out += text.substring(start, end)
+            start = end
+            end = iterator.next()
+        }
+        return out
+    }
+
+    /** Human rhythm, not a metronome: jitter, breaths at spaces. */
+    private fun clusterDelay(cluster: String): Long = when (cluster) {
+        " " -> 150L + kotlin.random.Random.nextLong(0, 50)
+        ".", "!", "?", "।" -> 190L
+        ",", ";" -> 130L
+        else -> 68L + kotlin.random.Random.nextLong(0, 58)
     }
 
     /** The machine types by itself: each letter's key waves as it lands. */
     private fun typePossessed(text: String) {
         possessedJob?.cancel()
         possessedJob = scope.launch {
-            val sentence = if (text.firstOrNull()?.isLowerCase() == true) {
-                text.replaceFirstChar { it.uppercaseChar() }
-            } else {
-                text
-            }
-            // Grapheme clusters, so Devanagari matras land whole.
-            val iterator = BreakIterator.getCharacterInstance()
-            iterator.setText(sentence)
-            var start = iterator.first()
-            var end = iterator.next()
-            while (end != BreakIterator.DONE) {
-                val cluster = sentence.substring(start, end)
+            val sentence = capitalised(text)
+            for (cluster in graphemeClusters(sentence)) {
                 waveChar = cluster.firstOrNull()?.lowercaseChar()
                 waveTick++
                 commit(cluster)
                 feedback(if (cluster == " ") Feedback.SPACE else Feedback.CLACK)
-                delay(95)
-                start = end
-                end = iterator.next()
+                delay(clusterDelay(cluster))
             }
             commit(" ")
             feedback(Feedback.BELL)

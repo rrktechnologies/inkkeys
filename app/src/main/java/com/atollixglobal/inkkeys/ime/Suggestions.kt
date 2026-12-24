@@ -145,19 +145,44 @@ object Suggestions {
         क्रिकेट खेल गाना फिल्म फोटो वीडियो कंप्यूटर मोबाइल इंटरनेट
         """.trim().split(Regex("\\s+")).distinct()
 
+    /** Hindi word → emoji (exact or prefix, same rule as English). */
+    private val emojiWordsHi: Map<String, String> = linkedMapOf(
+        "प्यार" to "❤️", "खुशी" to "😊", "धन्यवाद" to "🙏", "शुक्रिया" to "🙏",
+        "भाई" to "🤝", "दोस्त" to "🤝", "घर" to "🏠", "भारत" to "🇮🇳",
+        "चाय" to "🍵", "खाना" to "🍲", "गाना" to "🎵", "फूल" to "🌸",
+        "बारिश" to "🌧️", "सूरज" to "☀️", "चाँद" to "🌙", "आग" to "🔥",
+        "पैसा" to "💰", "फोन" to "📱", "किताब" to "📚", "क्रिकेट" to "🏏",
+        "जन्मदिन" to "🎂", "बधाई" to "🎉", "नमस्ते" to "🙏", "माँ" to "❤️",
+    )
+
+    /**
+     * Emoji for the word being typed: exact match first, otherwise a
+     * prefix of at least 2 letters ("lov" already offers ❤️, the user
+     * should not have to finish "love" to see it). The shortest
+     * matching word wins so "thank" beats "thanks" for "than".
+     */
+    private fun emojiFor(word: String, hindi: Boolean): String? {
+        val map = if (hindi) emojiWordsHi else emojiWords
+        val needle = if (hindi) word else word.lowercase()
+        map[needle]?.let { return it }
+        if (needle.length < 2) return null
+        return map.entries
+            .filter { it.key.startsWith(needle) }
+            .minByOrNull { it.key.length }
+            ?.value
+    }
+
     /**
      * Up to 3 pills for the word being typed.
-     * Empty word → starter pills. Exact emoji word → emoji pill first,
-     * then dictionary completions (the exact word itself excluded).
+     * Empty word → starter pills. Emoji word (exact or prefix) → emoji
+     * pill first, then dictionary completions (exact word excluded).
      */
     fun suggest(word: String, hindi: Boolean): List<Item> {
         if (word.isEmpty()) {
             return (if (hindi) startersHi else startersEn).map { Item(it) }
         }
         val out = mutableListOf<Item>()
-        if (!hindi) {
-            emojiWords[word.lowercase()]?.let { out += Item(it, isEmoji = true) }
-        }
+        emojiFor(word, hindi)?.let { out += Item(it, isEmoji = true) }
         val dict = if (hindi) hiWords else enWords
         val needle = if (hindi) word else word.lowercase()
         val capitalise = !hindi && word.firstOrNull()?.isUpperCase() == true
@@ -174,5 +199,34 @@ object Suggestions {
             }
         }
         return out
+    }
+
+    /**
+     * Next-letter probabilities for the word being typed, from the same
+     * offline dictionary: for every dictionary word that starts with
+     * [word], count the letter that comes next. The keyboard uses this
+     * to give likely next letters a slightly bigger invisible hitbox
+     * (up to +16%), so borderline taps on round keys land on the letter
+     * the language expects. Tap Map learns the hand; this learns the
+     * language — together they resolve the tap.
+     *
+     * Returns lowercase letter → boost in 0..0.16. Empty when the word
+     * is empty or nothing in the dictionary continues it.
+     */
+    fun nextLetterBoost(word: String, hindi: Boolean): Map<Char, Float> {
+        if (word.isEmpty()) return emptyMap()
+        val dict = if (hindi) hiWords else enWords
+        val needle = if (hindi) word else word.lowercase()
+        val counts = mutableMapOf<Char, Int>()
+        var total = 0
+        for (candidate in dict) {
+            if (candidate.length > needle.length && candidate.startsWith(needle)) {
+                val next = candidate[needle.length].lowercaseChar()
+                counts[next] = (counts[next] ?: 0) + 1
+                total++
+            }
+        }
+        if (total == 0) return emptyMap()
+        return counts.mapValues { (_, count) -> 0.16f * count / total }
     }
 }
