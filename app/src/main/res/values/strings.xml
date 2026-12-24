@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">InkKeys</string>
     <string name="subtype_english">English (US)</string>
+    <string name="subtype_hindi">Hindi (Devanagari)</string>
 </resources>

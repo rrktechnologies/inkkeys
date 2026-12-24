@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
@@ -30,20 +32,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -58,29 +59,22 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.atollixglobal.inkkeys.ui.HomeIcon
 import com.atollixglobal.inkkeys.ui.PrivacyIcon
 import com.atollixglobal.inkkeys.ui.SettingsIcon
 import com.atollixglobal.inkkeys.ui.ThemesIcon
+import kotlin.math.roundToInt
 
-// InkKeys settings app — English UI, docked bottom navigation.
-private val Bg = Color(0xFF171310)
-private val Card = Color(0xFF241D17)
-private val CardBorder = Color(0xFF3A2F24)
-private val Ink = Color(0xFFF5EFE6)
-private val Muted = Color(0xFFCBBFA9)
-private val Accent = Color(0xFFE8B34B)
-private val AccentInk = Color(0xFF241A08)
-private val Green = Color(0xFF69B578)
-
+// InkKeys settings app — English UI, cream paper design, docked bottom nav.
 class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_REQUEST_MIC = "request_mic"
@@ -100,7 +94,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab(val label: String) { HOME("Home"), THEMES("Themes"), SETTINGS("Settings"), PRIVACY("Privacy") }
+private enum class Tab(val label: String) {
+    HOME("Home"), THEMES("Themes"), SETTINGS("Settings"), PRIVACY("Privacy"),
+}
 
 @Composable
 private fun InkKeysApp(askMicOnStart: Boolean) {
@@ -142,17 +138,25 @@ private fun InkKeysApp(askMicOnStart: Boolean) {
         settings = Prefs.settings(context)
     }
 
-    MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Card)) {
+    MaterialTheme(
+        colorScheme = lightColorScheme(
+            primary = Ink.Gold,
+            background = Ink.Bg,
+            surface = Ink.Surface,
+            onBackground = Ink.Text,
+            onSurface = Ink.Text,
+        ),
+    ) {
         Scaffold(
-            containerColor = Bg,
+            containerColor = Ink.Bg,
             bottomBar = {
-                NavigationBar(containerColor = Color(0xFF1F1812), tonalElevation = 0.dp) {
+                NavigationBar(containerColor = Ink.Surface, tonalElevation = 0.dp) {
                     Tab.entries.forEach { t ->
                         NavigationBarItem(
                             selected = tab == t,
                             onClick = { tab = t },
                             icon = {
-                                val color = if (tab == t) Accent else Muted
+                                val color = if (tab == t) Ink.Gold else Ink.Faint
                                 when (t) {
                                     Tab.HOME -> HomeIcon(color, Modifier.size(23.dp))
                                     Tab.THEMES -> ThemesIcon(color, Modifier.size(23.dp))
@@ -160,13 +164,15 @@ private fun InkKeysApp(askMicOnStart: Boolean) {
                                     Tab.PRIVACY -> PrivacyIcon(color, Modifier.size(23.dp))
                                 }
                             },
-                            label = { Text(t.label, fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                            label = {
+                                Text(t.label, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Accent,
-                                selectedTextColor = Accent,
-                                unselectedIconColor = Muted,
-                                unselectedTextColor = Muted,
-                                indicatorColor = Color(0xFF33291E),
+                                selectedIconColor = Ink.Gold,
+                                selectedTextColor = Ink.Gold,
+                                unselectedIconColor = Ink.Faint,
+                                unselectedTextColor = Ink.Faint,
+                                indicatorColor = Ink.SegTrack,
                             ),
                         )
                     }
@@ -186,19 +192,19 @@ private fun InkKeysApp(askMicOnStart: Boolean) {
                     Tab.SETTINGS -> SettingsTab(
                         settings = settings,
                         refreshTick = refreshTick,
-                        onToggle = { key, value -> update(key, value) },
+                        onUpdate = { key, value -> update(key, value) },
                         onRequestMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                         onClearTapMap = {
                             Prefs.clearTapMap(context)
                             refreshTick++
                         },
                     )
-                    Tab.PRIVACY -> PrivacyTab()
+                    Tab.PRIVACY -> PrivacyTab(refreshTick) { refreshTick++ }
                 }
                 Spacer(Modifier.height(24.dp))
                 Text(
-                    "InkKeys · Atollix Global",
-                    color = Muted.copy(alpha = 0.7f),
+                    "InkKeys v2.0.0 · Atollix Global",
+                    color = Ink.Faint,
                     fontSize = 13.sp,
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 )
@@ -207,27 +213,44 @@ private fun InkKeysApp(askMicOnStart: Boolean) {
     }
 }
 
-// ---- shared pieces ---------------------------------------------------------
+// ---- shared pieces -----------------------------------------------------------
 
+/** The round metal-ring key from the keyboard, as a logo. */
 @Composable
-private fun LogoKey(sizeDp: Int = 84) {
-    Box(contentAlignment = Alignment.Center) {
+private fun LogoKey(sizeDp: Int = 84, letter: String = "I", theme: KbTheme = Themes.CreamClassic) {
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(CircleShape)
+            .background(
+                Brush.sweepGradient(
+                    *arrayOf(
+                        0.00f to Color(0xFF7E7E7E),
+                        0.18f to Color(0xFFE9E9E9),
+                        0.38f to Color(0xFF8A8A8A),
+                        0.55f to Color(0xFFF2F2F2),
+                        0.75f to Color(0xFF757575),
+                        0.90f to Color(0xFFDCDCDC),
+                        1.00f to Color(0xFF7E7E7E),
+                    ),
+                ),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
         Box(
             modifier = Modifier
-                .size(sizeDp.dp)
+                .fillMaxSize()
+                .padding((sizeDp * 0.07f).dp)
                 .clip(CircleShape)
                 .background(
-                    Brush.radialGradient(
-                        listOf(Color(0xFFFFF8EA), Color(0xFFE8DCC3), Color(0xFFB49B6D)),
-                    ),
-                )
-                .border(4.dp, Color(0xFF8A6D3B), CircleShape),
+                    Brush.radialGradient(listOf(theme.keyFaceTop, theme.keyFaceBottom)),
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                "I",
-                color = Color(0xFF2B2118),
-                fontSize = (sizeDp * 0.46f).sp,
+                letter,
+                color = theme.keyText,
+                fontSize = (sizeDp * 0.42f).sp,
                 fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.Bold,
             )
@@ -240,25 +263,62 @@ private fun CardBox(content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(Card)
-            .border(1.dp, CardBorder, RoundedCornerShape(22.dp))
-            .padding(20.dp),
+            .clip(RoundedCornerShape(18.dp))
+            .background(Ink.Surface)
+            .border(1.5.dp, Ink.Border, RoundedCornerShape(18.dp))
+            .padding(18.dp),
     ) { content() }
 }
 
 @Composable
 private fun Title(text: String) {
-    Text(text, color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-    Spacer(Modifier.height(8.dp))
+    Text(
+        text,
+        color = Ink.Text,
+        fontSize = 23.sp,
+        fontWeight = FontWeight.Bold,
+        fontFamily = FontFamily.Serif,
+    )
+    Spacer(Modifier.height(6.dp))
 }
 
 @Composable
 private fun Sub(text: String) {
-    Text(text, color = Muted, fontSize = 15.sp, lineHeight = 22.sp)
+    Text(text, color = Ink.Muted, fontSize = 14.sp, lineHeight = 20.sp)
 }
 
-// ---- Home ------------------------------------------------------------------
+@Composable
+private fun DarkButton(text: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Ink.Text)
+            .clickable { onClick() }
+            .padding(vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = Ink.Bg, fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold)
+    }
+}
+
+@Composable
+private fun LightButton(text: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Ink.Surface)
+            .border(1.5.dp, Ink.BorderStrong, RoundedCornerShape(14.dp))
+            .clickable { onClick() }
+            .padding(vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = Ink.InkSoft, fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold)
+    }
+}
+
+// ---- Home ----------------------------------------------------------------------
 
 private fun isImeEnabled(context: Context): Boolean {
     val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
@@ -286,45 +346,48 @@ private fun HomeTab(refreshTick: Int, onThemes: () -> Unit) {
         Spacer(Modifier.height(14.dp))
         Text(
             "Your keyboard,\nlike a typewriter.",
-            color = Ink,
-            fontSize = 32.sp,
-            lineHeight = 38.sp,
+            color = Ink.Text,
+            fontSize = 31.sp,
+            lineHeight = 37.sp,
             fontWeight = FontWeight.Bold,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            fontFamily = FontFamily.Serif,
+            textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(10.dp))
-        Sub("Round keys. A real clack on every press. A bell at the end of the line. In WhatsApp, notes, everywhere.")
+        Text(
+            "Round keys. A real clack on every press. A bell at the end of the line. " +
+                "English and Hindi, in WhatsApp, notes, everywhere.",
+            color = Ink.Muted,
+            fontSize = 14.5.sp,
+            lineHeight = 21.sp,
+            textAlign = TextAlign.Center,
+        )
     }
     Spacer(Modifier.height(18.dp))
 
     CardBox {
         Title("Enable InkKeys")
         Sub("Three steps, one minute.")
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         StepRow(1, enabled, "Turn on InkKeys", "Settings → System → Keyboard → On-screen keyboard → InkKeys ON.")
         StepRow(2, current, "Choose InkKeys", "Tap the button below and pick InkKeys, or tap the keyboard icon in any chat.")
-        StepRow(3, current, "Start typing", "Sound, haptics and emoji suggestions are on. Change them anytime in Settings.")
+        StepRow(3, current, "Start typing", "Sound, vibration and suggestions are on. Change them anytime in Settings.")
         Spacer(Modifier.height(14.dp))
-        Button(
-            onClick = {
-                context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
-            },
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = AccentInk),
-        ) { Text("Open keyboard settings", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+        DarkButton("Open keyboard settings") {
+            context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+        }
         Spacer(Modifier.height(10.dp))
-        OutlinedButton(
-            onClick = {
-                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                imm.showInputMethodPicker()
-            },
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            shape = RoundedCornerShape(16.dp),
-        ) { Text("Choose keyboard", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+        LightButton("Choose keyboard") {
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showInputMethodPicker()
+        }
         if (current) {
             Spacer(Modifier.height(12.dp))
-            Text("InkKeys is your keyboard now. Clack away.", color = Green, fontWeight = FontWeight.Bold)
+            Text(
+                "InkKeys is your keyboard now. Clack away.",
+                color = Ink.Green,
+                fontWeight = FontWeight.Bold,
+            )
         }
     }
     Spacer(Modifier.height(16.dp))
@@ -336,17 +399,19 @@ private fun HomeTab(refreshTick: Int, onThemes: () -> Unit) {
         OutlinedTextField(
             value = tryText,
             onValueChange = { tryText = it },
-            placeholder = { Text("Dear friend,", color = Color(0xFF9A8A6D), fontFamily = FontFamily.Monospace) },
+            placeholder = {
+                Text("Dear friend,", color = Ink.BrandTan, fontFamily = FontFamily.Monospace)
+            },
             modifier = Modifier.fillMaxWidth().height(110.dp),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(8.dp),
             colors = TextFieldDefaults.colors(
-                focusedContainerColor = Color(0xFFFFFAF0),
-                unfocusedContainerColor = Color(0xFFF3E9D2),
-                focusedTextColor = Color(0xFF2B2118),
-                unfocusedTextColor = Color(0xFF2B2118),
-                cursorColor = Color(0xFF2B2118),
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
+                focusedContainerColor = Color(0xFFFFFDF6),
+                unfocusedContainerColor = Color(0xFFFBF3DF),
+                focusedTextColor = Color(0xFF26221C),
+                unfocusedTextColor = Color(0xFF26221C),
+                cursorColor = Color(0xFF26221C),
+                focusedIndicatorColor = Ink.BorderStrong,
+                unfocusedIndicatorColor = Ink.Border,
             ),
             textStyle = androidx.compose.ui.text.TextStyle(
                 fontFamily = FontFamily.Monospace,
@@ -358,7 +423,7 @@ private fun HomeTab(refreshTick: Int, onThemes: () -> Unit) {
     Spacer(Modifier.height(16.dp))
 
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        FeatureCard("Key animation", "Every key presses down like a real machine.", Modifier.weight(1f))
+        FeatureCard("English + Hindi", "Full Devanagari layout — every akshar and matra.", Modifier.weight(1f))
         FeatureCard("Typewriter sound", "Clack, space thock and margin bell.", Modifier.weight(1f))
     }
     Spacer(Modifier.height(10.dp))
@@ -367,34 +432,30 @@ private fun HomeTab(refreshTick: Int, onThemes: () -> Unit) {
         FeatureCard("Private by design", "No internet. Nothing you type leaves the phone.", Modifier.weight(1f))
     }
     Spacer(Modifier.height(16.dp))
-    OutlinedButton(
-        onClick = onThemes,
-        modifier = Modifier.fillMaxWidth().height(52.dp),
-        shape = RoundedCornerShape(16.dp),
-    ) { Text("Pick your machine — Themes", color = Ink, fontWeight = FontWeight.Bold) }
+    LightButton("Pick your machine — Themes", onThemes)
 }
 
 @Composable
 private fun StepRow(number: Int, done: Boolean, title: String, detail: String) {
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp)) {
         Box(
             modifier = Modifier
                 .size(30.dp)
                 .clip(CircleShape)
-                .background(if (done) Green else Accent),
+                .background(if (done) Ink.Green else Ink.Gold),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 if (done) "✓" else number.toString(),
-                color = AccentInk,
+                color = Color.White,
                 fontWeight = FontWeight.Black,
                 fontSize = 15.sp,
             )
         }
         Spacer(Modifier.width(12.dp))
         Column {
-            Text(title, color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Text(detail, color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+            Text(title, color = Ink.Text, fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
+            Text(detail, color = Ink.Muted, fontSize = 13.5.sp, lineHeight = 19.sp)
         }
     }
 }
@@ -404,92 +465,137 @@ private fun FeatureCard(title: String, detail: String, modifier: Modifier = Modi
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF2B2118))
+            .background(Ink.Surface)
+            .border(1.5.dp, Ink.Border, RoundedCornerShape(16.dp))
             .padding(14.dp),
     ) {
-        Text(title, color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text(title, color = Ink.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
         Spacer(Modifier.height(5.dp))
-        Text(detail, color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
+        Text(detail, color = Ink.Muted, fontSize = 13.sp, lineHeight = 18.sp)
     }
 }
 
-// ---- Themes ----------------------------------------------------------------
+// ---- Themes --------------------------------------------------------------------
 
 @Composable
 private fun ThemesTab(selectedId: String, onSelect: (String) -> Unit) {
     Title("Themes")
     Sub("Pick a machine. The keyboard changes instantly, everywhere.")
     Spacer(Modifier.height(16.dp))
-    Themes.all.chunked(2).forEach { pair ->
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            pair.forEach { theme ->
-                val selected = theme.id == selectedId
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Color(0xFF2B2118))
-                        .border(
-                            width = if (selected) 2.dp else 1.dp,
-                            color = if (selected) Accent else Color(0xFF453626),
-                            shape = RoundedCornerShape(18.dp),
-                        )
-                        .clickable { onSelect(theme.id) }
-                        .padding(14.dp),
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(theme.bodyTop, theme.keyFace, theme.accent).forEach { c ->
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(c)
-                                    .border(2.dp, Color.Black.copy(alpha = 0.35f), CircleShape),
+    Themes.all.forEach { theme ->
+        val selected = theme.id == selectedId
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Ink.Surface)
+                .border(
+                    width = 2.dp,
+                    color = if (selected) Ink.GoldLight else Ink.Border,
+                    shape = RoundedCornerShape(16.dp),
+                )
+                .clickable { onSelect(theme.id) }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(13.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                listOf("I", "N", "K").forEach { letter ->
+                    Box(
+                        modifier = Modifier
+                            .size(29.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFB9B9B9)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(3.dp)
+                                .clip(CircleShape)
+                                .background(theme.keyFaceTop),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                letter,
+                                color = theme.keyText,
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
                             )
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Text(theme.name, color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Text(theme.tagline, color = Muted, fontSize = 13.sp)
-                    if (selected) {
-                        Spacer(Modifier.height(6.dp))
-                        Text("In use", color = Accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    }
                 }
             }
-            if (pair.size == 1) Spacer(Modifier.weight(1f))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(theme.name, color = Ink.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(theme.tagline, color = Ink.Muted2, fontSize = 12.sp)
+            }
+            Box(
+                modifier = Modifier
+                    .size(25.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) Ink.GoldLight else Color.Transparent)
+                    .border(
+                        2.dp,
+                        if (selected) Ink.GoldLight else Ink.CheckRing,
+                        CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) {
+                    Text("✓", color = Color.White, fontWeight = FontWeight.Black, fontSize = 13.sp)
+                }
+            }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
     }
     CardBox {
-        Title("Mini preview")
-        Sub("This is how your keys look on the ${Themes.byId(selectedId).name} machine.")
-        Spacer(Modifier.height(14.dp))
         val theme = Themes.byId(selectedId)
+        Title("Mini preview")
+        Sub("This is how your keys look on the ${theme.name} machine.")
+        Spacer(Modifier.height(14.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
-                .background(Brush.verticalGradient(listOf(theme.bodyTop, theme.bodyBottom)))
-                .padding(vertical = 14.dp),
+                .background(Brush.verticalGradient(listOf(theme.plateTop, theme.plateBottom)))
+                .padding(vertical = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 listOf("I", "N", "K").forEach { letter ->
+                    LogoKey(sizeDp = 46, letter = letter, theme = theme)
+                }
+                Box(
+                    modifier = Modifier
+                        .width(92.dp)
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xFFB9B9B9)),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Box(
                         modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(theme.keyFace)
-                            .border(3.dp, theme.ring, CircleShape),
+                            .fillMaxSize()
+                            .padding(3.dp)
+                            .clip(RoundedCornerShape(17.dp))
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(theme.keyFaceTop, theme.keyFaceBottom),
+                                ),
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            letter,
+                            "SPACE",
                             color = theme.keyText,
-                            fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 3.sp,
                         )
                     }
                 }
@@ -498,13 +604,13 @@ private fun ThemesTab(selectedId: String, onSelect: (String) -> Unit) {
     }
 }
 
-// ---- Settings --------------------------------------------------------------
+// ---- Settings ------------------------------------------------------------------
 
 @Composable
 private fun SettingsTab(
     settings: Prefs.Settings,
     refreshTick: Int,
-    onToggle: (String, Boolean) -> Unit,
+    onUpdate: (String, Any) -> Unit,
     onRequestMic: () -> Unit,
     onClearTapMap: () -> Unit,
 ) {
@@ -514,23 +620,100 @@ private fun SettingsTab(
             PackageManager.PERMISSION_GRANTED
     }
     Title("Settings")
+    Sub("Every switch works right now — change it, then type to feel it.")
+    Spacer(Modifier.height(14.dp))
     CardBox {
+        // Keyboard size 80–118%
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Keyboard size", color = Ink.Text, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                Text("Smaller or bigger — keys change live.", color = Ink.Muted2, fontSize = 12.sp)
+            }
+            Text(
+                "${settings.heightPercent}%",
+                color = Ink.Gold,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+            )
+        }
+        Slider(
+            value = settings.heightPercent.toFloat(),
+            onValueChange = {
+                onUpdate(Prefs.KEY_HEIGHT, it.roundToInt().coerceIn(80, 118))
+            },
+            valueRange = 80f..118f,
+            steps = 37,
+            colors = SliderDefaults.colors(
+                thumbColor = Ink.Gold,
+                activeTrackColor = Ink.Gold,
+                inactiveTrackColor = Ink.SwitchOff,
+            ),
+        )
+        SettingDivider()
+        // Vibration level
+        Text("Vibration", color = Ink.Text, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+        Text(
+            "A small buzz under every key — pick the strength.",
+            color = Ink.Muted2,
+            fontSize = 12.sp,
+        )
+        Spacer(Modifier.height(8.dp))
+        Segmented(
+            options = listOf("Off", "Light", "Medium", "Strong"),
+            selectedIndex = settings.vibLevel,
+        ) { index ->
+            onUpdate(Prefs.KEY_VIB_LEVEL, index)
+            testBuzz(context, index)
+        }
+        SettingDivider()
         ToggleRow(
-            "Typewriter sound", "Clack on every key, bell on Enter.",
+            "Key sound", "Typewriter clack and the Enter bell.",
             settings.sound,
-        ) { onToggle(Prefs.KEY_SOUND, it) }
+        ) { onUpdate(Prefs.KEY_SOUND, it) }
         ToggleRow(
-            "Haptics", "A small vibration under every press.",
-            settings.haptics,
-        ) { onToggle(Prefs.KEY_HAPTICS, it) }
+            "Suggestions", "Word and emoji suggestions above the keys.",
+            settings.suggestions,
+        ) { onUpdate(Prefs.KEY_SUGGESTIONS, it) }
         ToggleRow(
-            "Emoji suggestions", "Type “love”, get ❤️ above the keys.",
-            settings.emoji,
-        ) { onToggle(Prefs.KEY_EMOJI, it) }
+            "Auto-capital", "A capital letter after a full stop, by itself.",
+            settings.autoCap,
+        ) { onUpdate(Prefs.KEY_AUTOCAP, it) }
+        ToggleRow(
+            "Double-space period", "Two spaces become a full stop.",
+            settings.doubleSpace,
+        ) { onUpdate(Prefs.KEY_DBL_SPACE, it) }
+        ToggleRow(
+            "Number row", "A 1–0 row always on top.",
+            settings.numberRow,
+        ) { onUpdate(Prefs.KEY_NUM_ROW, it) }
+        ToggleRow(
+            "One-hand mode", "Keyboard shrinks to one side.",
+            settings.oneHand,
+        ) { onUpdate(Prefs.KEY_ONE_HAND, it) }
+        if (settings.oneHand) {
+            Spacer(Modifier.height(4.dp))
+            Segmented(
+                options = listOf("Left", "Right"),
+                selectedIndex = if (settings.oneHandSide == "left") 0 else 1,
+            ) { index ->
+                onUpdate(Prefs.KEY_ONE_HAND_SIDE, if (index == 0) "left" else "right")
+            }
+            Spacer(Modifier.height(6.dp))
+        }
         ToggleRow(
             "Tap Map", "Learns where your thumbs really land, so the right letter wins. Stays on this phone.",
             settings.tapMap,
-        ) { onToggle(Prefs.KEY_TAPMAP, it) }
+        ) { onUpdate(Prefs.KEY_TAPMAP, it) }
+        SettingDivider()
+        Text("Language", color = Ink.Text, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+        Text("English ⇄ Hindi Devanagari layout.", color = Ink.Muted2, fontSize = 12.sp)
+        Spacer(Modifier.height(8.dp))
+        Segmented(
+            options = listOf("English", "हिंदी"),
+            selectedIndex = if (settings.language == Prefs.LANG_HI) 1 else 0,
+        ) { index ->
+            onUpdate(Prefs.KEY_LANGUAGE, if (index == 1) Prefs.LANG_HI else Prefs.LANG_EN)
+        }
     }
     Spacer(Modifier.height(16.dp))
     CardBox {
@@ -542,56 +725,132 @@ private fun SettingsTab(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(150.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF1D1610))
-                .border(1.dp, Color(0xFF574631), RoundedCornerShape(16.dp)),
+                .clip(RoundedCornerShape(14.dp))
+                .background(Ink.Surface)
+                .border(1.5.dp, Ink.BorderStrong, RoundedCornerShape(14.dp)),
         ) {
             if (dots.isEmpty()) {
                 Text(
                     "No taps yet — type something with InkKeys and your map appears here.",
-                    color = Muted,
+                    color = Ink.Muted,
                     fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier.align(Alignment.Center).padding(16.dp),
                 )
             } else {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawLine(
+                        color = Ink.Border,
+                        start = Offset(size.width / 2, 0f),
+                        end = Offset(size.width / 2, size.height),
+                        strokeWidth = 2f,
+                    )
                     dots.forEach { dot ->
                         drawCircle(
-                            color = Accent.copy(alpha = 0.75f),
-                            radius = 7f,
-                            center = Offset(dot.x * size.width, dot.y * size.height),
+                            color = Ink.TapDot,
+                            radius = 9f,
+                            center = Offset(
+                                (0.12f + dot.x.coerceIn(0f, 1f) * 0.76f) * size.width,
+                                (0.18f + dot.y.coerceIn(0f, 1f) * 0.72f) * size.height,
+                            ),
                         )
                     }
                 }
+                Text(
+                    "TAP MAP",
+                    color = Ink.Faint,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 10.dp, top = 8.dp),
+                )
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text("${dots.size} taps remembered (last 240 kept)", color = Muted, fontSize = 13.sp)
+        Text("${dots.size} taps remembered (last 80 kept)", color = Ink.Muted, fontSize = 13.sp)
         Spacer(Modifier.height(12.dp))
-        OutlinedButton(
-            onClick = onClearTapMap,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(14.dp),
-        ) { Text("Clear Tap Map", color = Ink, fontWeight = FontWeight.Bold) }
+        LightButton("Clear Tap Map", onClearTapMap)
     }
     Spacer(Modifier.height(16.dp))
     CardBox {
         Title("Voice typing")
         Sub(
             if (micGranted) {
-                "Microphone allowed. Tap the mic key on the keyboard and speak — the keys wave and type by themselves."
+                "Microphone allowed. Tap the mic on the keyboard toolbar and speak — the keys wave and type by themselves."
             } else {
                 "InkKeys asks for the microphone only when you use voice typing. Your phone's own speech service does the listening."
             },
         )
         if (!micGranted) {
             Spacer(Modifier.height(12.dp))
-            Button(
-                onClick = onRequestMic,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = AccentInk),
-            ) { Text("Allow microphone", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+            DarkButton("Allow microphone", onRequestMic)
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+    Text(
+        "Privacy: no internet permission. Your typing never leaves this phone.",
+        color = Ink.Muted,
+        fontSize = 13.sp,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+private fun testBuzz(context: Context, level: Int) {
+    val baseMs = when (level) {
+        1 -> 5L
+        2 -> 12L
+        3 -> 26L
+        else -> return
+    }
+    val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+    val amp = when (level) {
+        1 -> 80
+        2 -> 120
+        else -> 180
+    }
+    val effect = if (vibrator.hasAmplitudeControl()) {
+        VibrationEffect.createOneShot((baseMs * 1.6f).toLong().coerceAtLeast(1L), amp)
+    } else {
+        VibrationEffect.createOneShot((baseMs * 1.6f).toLong().coerceAtLeast(1L), VibrationEffect.DEFAULT_AMPLITUDE)
+    }
+    vibrator.vibrate(effect)
+}
+
+@Composable
+private fun SettingDivider() {
+    Spacer(Modifier.height(10.dp))
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.Border))
+    Spacer(Modifier.height(10.dp))
+}
+
+@Composable
+private fun Segmented(options: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(11.dp))
+            .background(Ink.SegTrack)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        options.forEachIndexed { index, label ->
+            val selected = index == selectedIndex
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (selected) Ink.Surface else Color.Transparent)
+                    .clickable { onSelect(index) }
+                    .padding(vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label,
+                    color = if (selected) Ink.Text else Ink.Muted,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            }
         }
     }
 }
@@ -599,12 +858,12 @@ private fun SettingsTab(
 @Composable
 private fun ToggleRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Text(detail, color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+            Text(title, color = Ink.Text, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+            Text(detail, color = Ink.Muted2, fontSize = 12.sp, lineHeight = 16.sp)
         }
         Spacer(Modifier.width(14.dp))
         Switch(
@@ -612,19 +871,22 @@ private fun ToggleRow(title: String, detail: String, checked: Boolean, onChange:
             onCheckedChange = onChange,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = Green,
-                uncheckedThumbColor = Ink,
-                uncheckedTrackColor = Color(0xFF4A3A28),
+                checkedTrackColor = Ink.Gold,
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = Ink.SwitchOff,
                 uncheckedBorderColor = Color.Transparent,
+                checkedBorderColor = Color.Transparent,
             ),
         )
     }
 }
 
-// ---- Privacy ---------------------------------------------------------------
+// ---- Privacy ---------------------------------------------------------------------
 
 @Composable
-private fun PrivacyTab() {
+private fun PrivacyTab(refreshTick: Int, onChanged: () -> Unit) {
+    val context = LocalContext.current
+    val clipCount = remember(refreshTick) { Prefs.clipHistory(context).size }
     Title("Privacy")
     Sub("A keyboard can see everything you type — so ours is built so nothing can leave.")
     Spacer(Modifier.height(16.dp))
@@ -635,36 +897,61 @@ private fun PrivacyTab() {
         )
         PrivacyRow(
             "Typed text stays on the phone",
-            "No account, no ads, no analytics. Tap Map dots and your settings live only in this app's storage on your phone.",
+            "No account, no ads, no analytics. Tap Map dots, recent emoji and your settings live only in this app's storage on your phone.",
+        )
+        PrivacyRow(
+            "Clipboard history stays on the phone",
+            "The last 12 things you copy are kept in this app's storage so you can paste them from the keyboard. They are never synced or sent anywhere. Clips flagged sensitive by password managers are never stored, and nothing is captured while you are in a password field. Delete any item from the keyboard clipboard, or clear everything below.",
         )
         PrivacyRow(
             "Passwords stay silent",
-            "In password fields, sound and emoji suggestions turn off automatically, and taps are never recorded.",
+            "In password fields, sound, suggestions, clipboard and voice turn off automatically, and taps are never recorded.",
         )
         PrivacyRow(
             "Microphone only for voice typing",
-            "The mic is used only when you tap the mic key. Listening is done by your phone's own speech service, which follows its own privacy policy — InkKeys itself receives only the finished text and types it.",
+            "The mic is used only when you tap the mic button. Listening is done by your phone's own speech service, which follows its own privacy policy — InkKeys itself receives only the finished text and types it.",
         )
         PrivacyRow(
             "Two permissions, that is all",
             "Vibration for key feel, and microphone for optional voice typing. Nothing else is requested.",
         )
     }
+    Spacer(Modifier.height(16.dp))
+    CardBox {
+        Title("Your data on this phone")
+        Sub(
+            if (clipCount == 0) {
+                "Clipboard history is empty right now."
+            } else {
+                "Clipboard history holds $clipCount item${if (clipCount == 1) "" else "s"} on this phone."
+            },
+        )
+        Spacer(Modifier.height(12.dp))
+        LightButton("Clear clipboard history") {
+            Prefs.clearClips(context)
+            onChanged()
+        }
+        Spacer(Modifier.height(10.dp))
+        LightButton("Clear Tap Map") {
+            Prefs.clearTapMap(context)
+            onChanged()
+        }
+    }
 }
 
 @Composable
 private fun PrivacyRow(title: String, detail: String) {
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp)) {
         Box(
-            modifier = Modifier.size(30.dp).clip(CircleShape).background(Green),
+            modifier = Modifier.size(30.dp).clip(CircleShape).background(Ink.Green),
             contentAlignment = Alignment.Center,
         ) {
-            Text("✓", color = AccentInk, fontWeight = FontWeight.Black, fontSize = 15.sp)
+            Text("✓", color = Color.White, fontWeight = FontWeight.Black, fontSize = 15.sp)
         }
         Spacer(Modifier.width(12.dp))
         Column {
-            Text(title, color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Text(detail, color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+            Text(title, color = Ink.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(detail, color = Ink.Muted, fontSize = 13.5.sp, lineHeight = 19.sp)
         }
     }
 }

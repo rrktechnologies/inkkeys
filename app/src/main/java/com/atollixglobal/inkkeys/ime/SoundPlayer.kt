@@ -30,6 +30,13 @@ class SoundPlayer(context: Context) {
 
     /** Slight rate variation so repeated letters never sound like a loop. */
     fun clack() = play(clack, 0.94f + Random.nextFloat() * 0.12f)
+
+    /**
+     * Pitched clack variants per action (mockup pitch map): shift higher,
+     * 123/ABC lower, popup/suggestion in between. [scale] multiplies the
+     * base rate; jitter stays so repeats never sound like a loop.
+     */
+    fun clack(scale: Float) = play(clack, (0.94f + Random.nextFloat() * 0.12f) * scale)
     fun backspace() = play(clackBack, 0.95f + Random.nextFloat() * 0.08f)
     fun space() = play(space, 0.97f + Random.nextFloat() * 0.06f)
     fun bell() = play(bell, 1f)

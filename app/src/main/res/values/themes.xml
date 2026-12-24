@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.InkKeys" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#171310</item>
-        <item name="android:statusBarColor">#171310</item>
-        <item name="android:navigationBarColor">#1F1812</item>
+    <style name="Theme.InkKeys" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FBF6EA</item>
+        <item name="android:statusBarColor">#FBF6EA</item>
+        <item name="android:navigationBarColor">#FFFDF6</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

@@ -183,3 +183,101 @@ fun PrivacyIcon(color: Color, modifier: Modifier = Modifier) {
         drawPath(check, color, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
+
+@Composable
+fun ClipboardIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.09f
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.2f, h * 0.14f),
+            size = Size(w * 0.6f, h * 0.74f),
+            cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
+            style = Stroke(width = stroke),
+        )
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.36f, h * 0.06f),
+            size = Size(w * 0.28f, h * 0.16f),
+            cornerRadius = CornerRadius(w * 0.06f, w * 0.06f),
+            style = Stroke(width = stroke),
+        )
+        drawLine(color, Offset(w * 0.34f, h * 0.42f), Offset(w * 0.66f, h * 0.42f), stroke, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.34f, h * 0.6f), Offset(w * 0.66f, h * 0.6f), stroke, StrokeCap.Round)
+    }
+}
+
+@Composable
+fun SmileIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.09f
+        drawCircle(color, radius = w * 0.38f, center = Offset(w / 2, h / 2), style = Stroke(width = stroke))
+        drawCircle(color, radius = w * 0.045f, center = Offset(w * 0.36f, h * 0.42f))
+        drawCircle(color, radius = w * 0.045f, center = Offset(w * 0.64f, h * 0.42f))
+        drawArc(
+            color = color,
+            startAngle = 25f,
+            sweepAngle = 130f,
+            useCenter = false,
+            topLeft = Offset(w * 0.3f, h * 0.34f),
+            size = Size(w * 0.4f, h * 0.4f),
+            style = Stroke(width = stroke, cap = StrokeCap.Round),
+        )
+    }
+}
+
+@Composable
+fun CursorLeftIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.1f
+        val path = Path().apply {
+            moveTo(w * 0.64f, h * 0.2f)
+            lineTo(w * 0.36f, h * 0.5f)
+            lineTo(w * 0.64f, h * 0.8f)
+        }
+        drawPath(path, color, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+fun CursorRightIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.1f
+        val path = Path().apply {
+            moveTo(w * 0.36f, h * 0.2f)
+            lineTo(w * 0.64f, h * 0.5f)
+            lineTo(w * 0.36f, h * 0.8f)
+        }
+        drawPath(path, color, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+fun ResizeIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.1f
+        drawLine(color, Offset(w * 0.5f, h * 0.14f), Offset(w * 0.5f, h * 0.86f), stroke, StrokeCap.Round)
+        val up = Path().apply {
+            moveTo(w * 0.3f, h * 0.32f)
+            lineTo(w * 0.5f, h * 0.12f)
+            lineTo(w * 0.7f, h * 0.32f)
+        }
+        val down = Path().apply {
+            moveTo(w * 0.3f, h * 0.68f)
+            lineTo(w * 0.5f, h * 0.88f)
+            lineTo(w * 0.7f, h * 0.68f)
+        }
+        drawPath(up, color, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(down, color, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}

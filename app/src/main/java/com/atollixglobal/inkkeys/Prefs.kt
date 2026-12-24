@@ -14,41 +14,174 @@ object Prefs {
 
     const val KEY_THEME = "theme"
     const val KEY_SOUND = "sound"
-    const val KEY_HAPTICS = "haptics"
-    const val KEY_EMOJI = "emoji"
+    const val KEY_HAPTICS = "haptics" // v1 boolean, migrated to KEY_VIB_LEVEL
+    const val KEY_EMOJI = "emoji" // v1 boolean, migrated to KEY_SUGGESTIONS
     const val KEY_TAPMAP = "tapmap"
-    private const val KEY_TAP_DOTS = "tap_dots"
-    private const val KEY_TAP_BIAS = "tap_bias"
+    const val KEY_HEIGHT = "height_percent"
+    const val KEY_VIB_LEVEL = "vib_level"
+    const val KEY_SUGGESTIONS = "suggestions"
+    const val KEY_AUTOCAP = "autocap"
+    const val KEY_DBL_SPACE = "dbl_space"
+    const val KEY_NUM_ROW = "num_row"
+    const val KEY_ONE_HAND = "one_hand"
+    const val KEY_ONE_HAND_SIDE = "one_hand_side"
+    const val KEY_LANGUAGE = "language"
+    // Public so the IME's preference listener can tell its own internal
+    // writes (tap map, clip history, recent emoji) apart from real
+    // settings changes and skip the full reload for them.
+    const val KEY_TAP_DOTS = "tap_dots"
+    const val KEY_TAP_BIAS = "tap_bias"
+    const val KEY_RECENT_EMOJI = "recent_emoji"
+    const val KEY_CLIP_HISTORY = "clip_history"
+
+    const val LANG_EN = "en"
+    const val LANG_HI = "hi"
 
     fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
     data class Settings(
         val themeId: String = "cream",
+        val heightPercent: Int = 100,
+        /** 0 Off, 1 Light, 2 Medium, 3 Strong. */
+        val vibLevel: Int = 2,
         val sound: Boolean = true,
-        val haptics: Boolean = true,
-        val emoji: Boolean = true,
+        val suggestions: Boolean = true,
+        val autoCap: Boolean = true,
+        val doubleSpace: Boolean = true,
+        val numberRow: Boolean = false,
+        val oneHand: Boolean = false,
+        val oneHandSide: String = "right",
         val tapMap: Boolean = true,
+        val language: String = LANG_EN,
     )
 
     fun settings(context: Context): Settings {
         val p = prefs(context)
+        // v1 migration: boolean haptics/emoji become the v2 settings.
+        val vib = if (p.contains(KEY_VIB_LEVEL)) {
+            p.getInt(KEY_VIB_LEVEL, 2)
+        } else if (p.getBoolean(KEY_HAPTICS, true)) 2 else 0
+        val sugg = if (p.contains(KEY_SUGGESTIONS)) {
+            p.getBoolean(KEY_SUGGESTIONS, true)
+        } else {
+            p.getBoolean(KEY_EMOJI, true)
+        }
         return Settings(
             themeId = p.getString(KEY_THEME, "cream") ?: "cream",
+            heightPercent = p.getInt(KEY_HEIGHT, 100).coerceIn(80, 118),
+            vibLevel = vib.coerceIn(0, 3),
             sound = p.getBoolean(KEY_SOUND, true),
-            haptics = p.getBoolean(KEY_HAPTICS, true),
-            emoji = p.getBoolean(KEY_EMOJI, true),
+            suggestions = sugg,
+            autoCap = p.getBoolean(KEY_AUTOCAP, true),
+            doubleSpace = p.getBoolean(KEY_DBL_SPACE, true),
+            numberRow = p.getBoolean(KEY_NUM_ROW, false),
+            oneHand = p.getBoolean(KEY_ONE_HAND, false),
+            oneHandSide = p.getString(KEY_ONE_HAND_SIDE, "right") ?: "right",
             tapMap = p.getBoolean(KEY_TAPMAP, true),
+            language = p.getString(KEY_LANGUAGE, LANG_EN) ?: LANG_EN,
         )
     }
 
+    /**
+     * Typed putter. v1 silently dropped Int/Float values — that bug is
+     * fixed here, and an unknown type now fails loudly instead of
+     * pretending to save.
+     */
     fun put(context: Context, key: String, value: Any) {
         val e = prefs(context).edit()
         when (value) {
             is Boolean -> e.putBoolean(key, value)
             is String -> e.putString(key, value)
+            is Int -> e.putInt(key, value)
+            is Long -> e.putLong(key, value)
+            is Float -> e.putFloat(key, value)
+            else -> throw IllegalArgumentException("Unsupported pref type: ${value.javaClass}")
         }
         e.apply()
+    }
+
+    // ---- Recent emoji ------------------------------------------------------
+    // Last picked emoji first, deduped, max 24. On-device only.
+
+    private const val MAX_RECENT = 24
+
+    fun recentEmoji(context: Context): List<String> {
+        val raw = prefs(context).getString(KEY_RECENT_EMOJI, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            List(arr.length()) { arr.getString(it) }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun addRecentEmoji(context: Context, emoji: String): List<String> {
+        val next = (listOf(emoji) + recentEmoji(context).filter { it != emoji })
+            .take(MAX_RECENT)
+        prefs(context).edit()
+            .putString(KEY_RECENT_EMOJI, JSONArray(next).toString())
+            .apply()
+        return next
+    }
+
+    // ---- Clipboard history -------------------------------------------------
+    // Max 12 items, newest first, deduped. Captured only while the
+    // keyboard is open in a non-password field (enforced by the service);
+    // sensitive clips flagged by password managers are never stored.
+    // Everything stays in this app's storage on this phone.
+
+    data class ClipItem(val text: String, val timeMs: Long)
+
+    private const val MAX_CLIPS = 12
+
+    /**
+     * History items are capped at this length. A huge copied text (say
+     * a 1 MB document) must not land in SharedPreferences JSON and get
+     * re-parsed on every reload; pasting it still works from the
+     * system clipboard, it just is not kept in history.
+     */
+    const val MAX_CLIP_CHARS = 4_000
+
+    fun clipHistory(context: Context): List<ClipItem> {
+        val raw = prefs(context).getString(KEY_CLIP_HISTORY, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            List(arr.length()) { i ->
+                val o = arr.getJSONObject(i)
+                ClipItem(o.getString("t"), o.optLong("ts", 0L))
+            }.filter { it.text.length <= MAX_CLIP_CHARS }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveClips(context: Context, items: List<ClipItem>) {
+        val arr = JSONArray()
+        items.forEach { arr.put(JSONObject().put("t", it.text).put("ts", it.timeMs)) }
+        prefs(context).edit().putString(KEY_CLIP_HISTORY, arr.toString()).apply()
+    }
+
+    /** Returns the new history, or null if nothing changed. */
+    fun addClip(context: Context, text: String): List<ClipItem>? {
+        val clean = text.trim()
+        if (clean.isEmpty() || clean.length > MAX_CLIP_CHARS) return null
+        val current = clipHistory(context)
+        if (current.firstOrNull()?.text == clean) return null
+        val next = (listOf(ClipItem(clean, System.currentTimeMillis())) +
+            current.filter { it.text != clean }).take(MAX_CLIPS)
+        saveClips(context, next)
+        return next
+    }
+
+    fun deleteClip(context: Context, text: String): List<ClipItem> {
+        val next = clipHistory(context).filter { it.text != text }
+        saveClips(context, next)
+        return next
+    }
+
+    fun clearClips(context: Context) {
+        prefs(context).edit().remove(KEY_CLIP_HISTORY).apply()
     }
 
     // ---- Tap Map -----------------------------------------------------------
@@ -58,7 +191,7 @@ object Prefs {
 
     data class TapDot(val x: Float, val y: Float, val key: String)
 
-    private const val MAX_DOTS = 240
+    const val MAX_DOTS = 80
 
     fun tapDots(context: Context): List<TapDot> {
         val raw = prefs(context).getString(KEY_TAP_DOTS, null) ?: return emptyList()
@@ -73,19 +206,11 @@ object Prefs {
         }
     }
 
-    fun addTapDot(context: Context, dot: TapDot) {
-        val dots = (tapDots(context) + dot).takeLast(MAX_DOTS)
-        val arr = JSONArray()
-        dots.forEach { d ->
-            arr.put(JSONObject().put("x", d.x.toDouble()).put("y", d.y.toDouble()).put("k", d.key))
-        }
-        prefs(context).edit().putString(KEY_TAP_DOTS, arr.toString()).apply()
-    }
-
     /**
      * Per-key learned bias: the average offset (in fractions of a key width)
      * between where the user taps and the key centre. Borderline taps are
-     * resolved toward the key whose shifted centre is nearest.
+     * resolved toward the key whose shifted centre is nearest; the shift
+     * itself is capped at 15% of a key when applied (see KeyboardUi).
      */
     data class Bias(var dx: Float = 0f, var dy: Float = 0f, var count: Int = 0)
 
@@ -108,20 +233,45 @@ object Prefs {
         }
     }
 
-    fun recordBias(context: Context, key: String, dxFrac: Float, dyFrac: Float) {
-        val map = tapBias(context)
-        val b = map.getOrPut(key) { Bias() }
+    /**
+     * Update [cache] in place (EMA) only — no disk write. Persisting on
+     * every keypress (JSON serialize + preference-listener reloads)
+     * caused typing jank; the service batches writes through
+     * [saveTapMap] instead.
+     */
+    fun updateBias(
+        cache: MutableMap<String, Bias>,
+        key: String,
+        dxFrac: Float,
+        dyFrac: Float,
+    ) {
+        val b = cache.getOrPut(key) { Bias() }
         // Exponential moving average: recent taps matter more, one wild
         // tap cannot poison the map.
         val alpha = 0.12f
         b.dx += (dxFrac.coerceIn(-0.6f, 0.6f) - b.dx) * alpha
         b.dy += (dyFrac.coerceIn(-0.6f, 0.6f) - b.dy) * alpha
         b.count += 1
+    }
+
+    /** Persist bias + dots together in one editor apply. */
+    fun saveTapMap(
+        context: Context,
+        cache: Map<String, Bias>,
+        dots: List<TapDot>,
+    ) {
         val obj = JSONObject()
-        map.forEach { (k, v) ->
+        cache.forEach { (k, v) ->
             obj.put(k, JSONObject().put("dx", v.dx.toDouble()).put("dy", v.dy.toDouble()).put("n", v.count))
         }
-        prefs(context).edit().putString(KEY_TAP_BIAS, obj.toString()).apply()
+        val arr = JSONArray()
+        dots.takeLast(MAX_DOTS).forEach { d ->
+            arr.put(JSONObject().put("x", d.x.toDouble()).put("y", d.y.toDouble()).put("k", d.key))
+        }
+        prefs(context).edit()
+            .putString(KEY_TAP_BIAS, obj.toString())
+            .putString(KEY_TAP_DOTS, arr.toString())
+            .apply()
     }
 
     fun clearTapMap(context: Context) {

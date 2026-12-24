@@ -1,11 +1,17 @@
 package com.atollixglobal.inkkeys.ime
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.speech.RecognitionListener
@@ -15,7 +21,9 @@ import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -42,12 +50,16 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.util.Locale
+import java.text.BreakIterator
+import kotlin.math.roundToLong
 
 /**
  * InkKeys input method. Everything happens on the phone:
  * no INTERNET permission exists in the manifest, so typed text
  * physically cannot leave the device through this app.
+ *
+ * This service is the only door to the InputConnection — the UI sends
+ * key events here and never touches the editor directly.
  */
 class InkKeysService :
     InputMethodService(),
@@ -66,22 +78,94 @@ class InkKeysService :
     private var vibrator: Vibrator? = null
     private var recognizer: SpeechRecognizer? = null
     private var possessedJob: Job? = null
+    private var toastJob: Job? = null
+    private var clipboard: ClipboardManager? = null
 
     // UI state (Compose reads these directly)
     private var settings by mutableStateOf(Prefs.Settings())
     private var layout by mutableStateOf(Layout.ALPHA)
-    private var shift by mutableStateOf(ShiftState.ON)
+    private var panel by mutableStateOf(Panel.NONE)
+    private var shift by mutableStateOf(ShiftState.OFF)
     private var secureField by mutableStateOf(false)
-    private var suggestions by mutableStateOf<List<String>>(emptyList())
+    private var emailField by mutableStateOf(false)
+    private var suggestions by mutableStateOf<List<Suggestions.Item>>(emptyList())
     private var stripMessage by mutableStateOf<String?>(null)
-    private var listening by mutableStateOf(false)
+    private var toast by mutableStateOf<String?>(null)
+    private var voiceState by mutableStateOf(VoiceState.IDLE)
+    private var rmsLevel by mutableFloatStateOf(0f)
+    private var partialText by mutableStateOf("")
     private var waveChar by mutableStateOf<Char?>(null)
     private var waveTick by mutableIntStateOf(0)
+    private var clipHistory by mutableStateOf<List<Prefs.ClipItem>>(emptyList())
+    private var recentEmoji by mutableStateOf<List<String>>(emptyList())
+    private var resizeOpen by mutableStateOf(false)
 
+    /**
+     * True only between onWindowShown and onWindowHidden. Clipboard
+     * capture is gated on this (history must never collect copies made
+     * while the keyboard is hidden), and the UI cancels key-repeat /
+     * long-press timers when it goes false.
+     */
+    private var windowShown by mutableStateOf(false)
+
+    private var biasCache: MutableMap<String, Prefs.Bias> = mutableMapOf()
+    private val tapDotsCache = mutableListOf<Prefs.TapDot>()
+    private var tapFlushJob: Job? = null
+    private var tapsSinceFlush = 0
     private var lastShiftTapMs = 0L
+    private var lastSpaceMs = 0L
+    private var suppressAutoCap = false
+    private var voiceCancelled = false
 
-    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-        settings = Prefs.settings(this)
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+        // Only reload what actually changed. The old listener reloaded
+        // settings + clip history + recent emoji + suggestions on EVERY
+        // write — including the tap-map writes that happen per
+        // keypress — which made fast typing jank on the main thread.
+        when (key) {
+            // Resize drags write this many times a second; local state
+            // is already updated, so skip the reload loop.
+            Prefs.KEY_HEIGHT -> Unit
+            // Our own batched tap-map writes: caches are already current.
+            // But if the keys were REMOVED (Clear Tap Map in Settings),
+            // drop the in-memory caches too, or the next flush would
+            // resurrect the cleared data.
+            Prefs.KEY_TAP_DOTS, Prefs.KEY_TAP_BIAS -> {
+                if (!prefs.contains(key)) {
+                    biasCache.clear()
+                    tapDotsCache.clear()
+                    tapsSinceFlush = 0
+                    tapFlushJob?.cancel()
+                    tapFlushJob = null
+                }
+            }
+            Prefs.KEY_CLIP_HISTORY -> clipHistory = Prefs.clipHistory(this)
+            Prefs.KEY_RECENT_EMOJI -> recentEmoji = Prefs.recentEmoji(this)
+            // Real settings keys (and null = clear()): reload settings
+            // only; clip history / recent emoji did not change.
+            else -> {
+                val fresh = Prefs.settings(this)
+                val languageChanged = fresh.language != settings.language
+                settings = fresh
+                if (languageChanged && panel == Panel.NONE) {
+                    layout = if (fresh.language == Prefs.LANG_HI) Layout.HINDI else Layout.ALPHA
+                    shift = ShiftState.OFF
+                }
+                updateSuggestions()
+            }
+        }
+    }
+
+    /**
+     * Clipboard history capture. The service stays alive while the
+     * keyboard is hidden and Android lets the default IME read the
+     * clipboard in the background, so capture is gated on
+     * [windowShown]: only copies made while the keyboard is actually
+     * on screen, in a non-password field, and not flagged sensitive
+     * by a password manager are stored. History never leaves the phone.
+     */
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
+        if (windowShown && !secureField) capturePrimaryClip()
     }
 
     override fun onCreate() {
@@ -91,7 +175,13 @@ class InkKeysService :
         sounds = SoundPlayer(this)
         vibrator = getSystemService(VIBRATOR_SERVICE) as? Vibrator
         settings = Prefs.settings(this)
+        biasCache = Prefs.tapBias(this)
+        tapDotsCache.addAll(Prefs.tapDots(this))
+        clipHistory = Prefs.clipHistory(this)
+        recentEmoji = Prefs.recentEmoji(this)
         Prefs.prefs(this).registerOnSharedPreferenceChangeListener(prefListener)
+        clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.addPrimaryClipChangedListener(clipListener)
     }
 
     override fun onCreateInputView(): View {
@@ -108,52 +198,129 @@ class InkKeysService :
             setContent {
                 KeyboardUi(
                     theme = Themes.byId(settings.themeId),
+                    settings = settings,
                     layout = layout,
+                    panel = panel,
                     shift = shift,
+                    emailField = emailField,
+                    secureField = secureField,
                     suggestions = suggestions,
                     stripMessage = stripMessage,
-                    listening = listening,
+                    toast = toast,
+                    voiceState = voiceState,
+                    rmsLevel = rmsLevel,
+                    partialText = partialText,
                     waveChar = waveChar,
                     waveTick = waveTick,
-                    bias = if (settings.tapMap && !secureField) Prefs.tapBias(this@InkKeysService)
-                    else emptyMap(),
-                    onKey = ::handleKey,
-                    onKeyRepeat = ::handleKeyRepeat,
-                    onSuggestion = ::handleSuggestion,
-                    onEmojiPick = ::handleEmojiPick,
+                    bias = if (settings.tapMap && !secureField) biasCache else emptyMap(),
+                    clipHistory = clipHistory,
+                    recentEmoji = recentEmoji,
+                    resizeOpen = resizeOpen,
+                    windowShown = windowShown,
+                    callbacks = KbCallbacks(
+                        onKey = ::handleKey,
+                        onKeyRepeat = ::handleKeyRepeat,
+                        onAltPick = ::handleAltPick,
+                        onPopupOpen = { feedback(Feedback.POPUP) },
+                        onSuggestion = ::handleSuggestion,
+                        onEmojiPick = ::handleEmojiPick,
+                        onToolbar = ::handleToolbar,
+                        onResize = ::handleResize,
+                        onCursorStep = { dir ->
+                            moveCursor(dir)
+                            feedback(Feedback.CURSOR)
+                        },
+                        onClipPaste = { item ->
+                            commit(item.text)
+                            panel = Panel.NONE
+                            feedback(Feedback.PICK)
+                            updateSuggestions()
+                        },
+                        onClipDelete = { item ->
+                            clipHistory = Prefs.deleteClip(this@InkKeysService, item.text)
+                            feedback(Feedback.PICK)
+                        },
+                        onClipPasteLatest = {
+                            clipHistory.firstOrNull()?.let { item ->
+                                commit(item.text)
+                                panel = Panel.NONE
+                                feedback(Feedback.PICK)
+                                updateSuggestions()
+                            }
+                        },
+                        onClipCopySelection = ::copySelection,
+                        onClipClear = {
+                            Prefs.clearClips(this@InkKeysService)
+                            clipHistory = emptyList()
+                            feedback(Feedback.PICK)
+                        },
+                    ),
                 )
             }
         }
     }
 
+    override fun onEvaluateFullscreenMode(): Boolean = false
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         settings = Prefs.settings(this)
         secureField = isPasswordField(info)
-        layout = Layout.ALPHA
+        emailField = isEmailOrUrlField(info)
+        panel = Panel.NONE
+        resizeOpen = false
         stripMessage = null
-        val before = currentInputConnection?.getTextBeforeCursor(2, 0)?.toString().orEmpty()
-        shift = if (before.isEmpty()) ShiftState.ON else ShiftState.OFF
+        suppressAutoCap = false
+        lastSpaceMs = 0L
+        layout = when {
+            isNumberField(info) -> Layout.SYMBOLS
+            settings.language == Prefs.LANG_HI -> Layout.HINDI
+            else -> Layout.ALPHA
+        }
+        shift = ShiftState.OFF
+        maybeAutoShift()
+        clipHistory = Prefs.clipHistory(this)
+        recentEmoji = Prefs.recentEmoji(this)
+        // Deliberately NO clipboard pickup here: anything copied while
+        // the keyboard was hidden must not enter history. Capture only
+        // happens live, while the window is shown (see clipListener).
         updateSuggestions()
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        possessedJob?.cancel()
+        stopVoice(cancel = true)
+        flushTapMap()
+        super.onFinishInputView(finishingInput)
     }
 
     override fun onWindowShown() {
         super.onWindowShown()
+        windowShown = true
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
     }
 
     override fun onWindowHidden() {
-        stopVoice()
+        // First: stop clipboard capture and (via the UI effect) any
+        // backspace-repeat / long-press timer still running.
+        windowShown = false
+        possessedJob?.cancel()
+        stopVoice(cancel = true)
+        flushTapMap()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         super.onWindowHidden()
     }
 
     override fun onDestroy() {
+        windowShown = false
         possessedJob?.cancel()
+        toastJob?.cancel()
+        flushTapMap()
         recognizer?.destroy()
         recognizer = null
+        clipboard?.removePrimaryClipChangedListener(clipListener)
         if (::sounds.isInitialized) sounds.release()
         Prefs.prefs(this).unregisterOnSharedPreferenceChangeListener(prefListener)
         scope.cancel()
@@ -161,7 +328,114 @@ class InkKeysService :
         super.onDestroy()
     }
 
-    // ---- key handling ------------------------------------------------------
+    // ---- toolbar -------------------------------------------------------------
+
+    private fun handleToolbar(action: ToolbarAction) {
+        stripMessage = null
+        when (action) {
+            ToolbarAction.CLIPBOARD -> {
+                panel = if (panel == Panel.CLIPBOARD) Panel.NONE else Panel.CLIPBOARD
+                if (panel == Panel.CLIPBOARD) clipHistory = Prefs.clipHistory(this)
+                feedback(Feedback.CLACK)
+            }
+            ToolbarAction.EMOJI -> {
+                panel = if (panel == Panel.EMOJI) Panel.NONE else Panel.EMOJI
+                feedback(Feedback.CLACK)
+            }
+            ToolbarAction.VOICE -> {
+                if (secureField) {
+                    showToast("Voice is off in password fields")
+                } else if (voiceState != VoiceState.IDLE) {
+                    stopVoice(cancel = true)
+                } else {
+                    feedback(Feedback.VOICE_START)
+                    startVoice()
+                }
+            }
+            ToolbarAction.LANG -> toggleLanguage()
+            ToolbarAction.CURSOR_LEFT -> {
+                moveCursor(-1)
+                feedback(Feedback.CURSOR)
+            }
+            ToolbarAction.CURSOR_RIGHT -> {
+                moveCursor(1)
+                feedback(Feedback.CURSOR)
+            }
+            ToolbarAction.RESIZE -> {
+                resizeOpen = !resizeOpen
+                feedback(Feedback.CLACK)
+            }
+            ToolbarAction.SETTINGS -> {
+                feedback(Feedback.CLACK)
+                startActivity(
+                    Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        }
+    }
+
+    private fun toggleLanguage() {
+        val next = if (settings.language == Prefs.LANG_HI) Prefs.LANG_EN else Prefs.LANG_HI
+        Prefs.put(this, Prefs.KEY_LANGUAGE, next)
+        settings = settings.copy(language = next)
+        panel = Panel.NONE
+        layout = if (next == Prefs.LANG_HI) Layout.HINDI else Layout.ALPHA
+        shift = ShiftState.OFF
+        suppressAutoCap = false
+        feedback(Feedback.LANG)
+        showToast(if (next == Prefs.LANG_HI) "Hindi keyboard — देवनागरी" else "English keyboard")
+        maybeAutoShift()
+        updateSuggestions()
+    }
+
+    private fun handleResize(percent: Int) {
+        val clamped = percent.coerceIn(80, 118)
+        if (clamped == settings.heightPercent) return
+        settings = settings.copy(heightPercent = clamped)
+        Prefs.put(this, Prefs.KEY_HEIGHT, clamped)
+    }
+
+    private fun showToast(message: String) {
+        toast = message
+        toastJob?.cancel()
+        toastJob = scope.launch {
+            delay(1600)
+            toast = null
+        }
+    }
+
+    // ---- key handling --------------------------------------------------------
+
+    /**
+     * Tap Map recording, memory-only per keypress. Persisting used to
+     * serialize bias + dots JSON and fire the preference listener on
+     * every character; now writes are batched — at most one flush per
+     * 2 s (or every 20 taps), plus a flush when the keyboard hides,
+     * input finishes, or the service is destroyed.
+     */
+    private fun recordTap(key: KeyDef, dxFrac: Float, dyFrac: Float, normX: Float, normY: Float) {
+        Prefs.updateBias(biasCache, key.id, dxFrac, dyFrac)
+        tapDotsCache.add(Prefs.TapDot(normX, normY, key.label))
+        while (tapDotsCache.size > Prefs.MAX_DOTS) tapDotsCache.removeAt(0)
+        tapsSinceFlush++
+        if (tapsSinceFlush >= 20) {
+            flushTapMap()
+        } else if (tapFlushJob?.isActive != true) {
+            tapFlushJob = scope.launch {
+                delay(2_000)
+                flushTapMap()
+            }
+        }
+    }
+
+    private fun flushTapMap() {
+        tapFlushJob?.cancel()
+        tapFlushJob = null
+        if (tapsSinceFlush == 0) return
+        tapsSinceFlush = 0
+        Prefs.saveTapMap(this, biasCache, tapDotsCache)
+    }
 
     /**
      * @param dxFrac tap offset from key centre, in fractions of key width
@@ -170,60 +444,77 @@ class InkKeysService :
     private fun handleKey(key: KeyDef, dxFrac: Float, dyFrac: Float, normX: Float, normY: Float) {
         stripMessage = null
         if (settings.tapMap && !secureField && key.action == KeyAction.CHAR) {
-            Prefs.recordBias(this, key.id, dxFrac, dyFrac)
-            Prefs.addTapDot(this, Prefs.TapDot(normX, normY, key.label))
+            recordTap(key, dxFrac, dyFrac, normX, normY)
         }
         when (key.action) {
             KeyAction.CHAR, KeyAction.COMMA, KeyAction.PERIOD -> {
                 commit(key.output)
                 feedback(Feedback.CLACK)
-                if (shift == ShiftState.ON) shift = ShiftState.OFF
-                maybeAutoShift()
+                afterCharCommit()
             }
             KeyAction.SPACE -> {
-                commit(" ")
+                commitSpace()
                 feedback(Feedback.SPACE)
-                maybeAutoShift()
+                afterCharCommit()
             }
             KeyAction.BACKSPACE -> {
                 deleteOne()
                 feedback(Feedback.BACK)
+                lastSpaceMs = 0L
             }
             KeyAction.ENTER -> {
                 doEnter()
                 feedback(Feedback.BELL)
-                if (shift == ShiftState.ON) shift = ShiftState.OFF
-                maybeAutoShift()
+                lastSpaceMs = 0L
+                afterCharCommit()
             }
-            KeyAction.SHIFT -> {
-                val now = System.currentTimeMillis()
-                shift = when {
-                    shift == ShiftState.CAPS -> ShiftState.OFF
-                    now - lastShiftTapMs < 350 -> ShiftState.CAPS
-                    shift == ShiftState.ON -> ShiftState.OFF
-                    else -> ShiftState.ON
-                }
-                lastShiftTapMs = now
-                feedback(Feedback.CLACK)
-            }
+            KeyAction.SHIFT -> handleShift()
             KeyAction.SYMBOLS -> {
                 layout = Layout.SYMBOLS
-                feedback(Feedback.CLACK)
+                feedback(Feedback.LAYER)
             }
             KeyAction.ALPHA -> {
-                layout = Layout.ALPHA
-                feedback(Feedback.CLACK)
-            }
-            KeyAction.EMOJI_PANEL -> {
-                layout = if (layout == Layout.EMOJI) Layout.ALPHA else Layout.EMOJI
-                feedback(Feedback.CLACK)
-            }
-            KeyAction.MIC -> {
-                feedback(Feedback.CLACK)
-                if (listening) stopVoice() else startVoice()
+                layout = if (settings.language == Prefs.LANG_HI) Layout.HINDI else Layout.ALPHA
+                shift = ShiftState.OFF
+                feedback(Feedback.LAYER)
+                maybeAutoShift()
             }
         }
         updateSuggestions()
+    }
+
+    /** After a character lands: one-shot shift/layer off, auto-cap re-check. */
+    private fun afterCharCommit() {
+        if (shift == ShiftState.ON) shift = ShiftState.OFF
+        if (layout == Layout.HINDI_SHIFT && shift == ShiftState.OFF) {
+            layout = Layout.HINDI
+        }
+        suppressAutoCap = false
+        maybeAutoShift()
+    }
+
+    private fun handleShift() {
+        val now = System.currentTimeMillis()
+        val doubleTap = now - lastShiftTapMs < 320
+        lastShiftTapMs = now
+        val hindi = layout == Layout.HINDI || layout == Layout.HINDI_SHIFT
+        shift = when {
+            shift == ShiftState.CAPS -> ShiftState.OFF
+            doubleTap -> ShiftState.CAPS
+            shift == ShiftState.ON -> ShiftState.OFF
+            else -> ShiftState.ON
+        }
+        if (hindi) {
+            // Hindi shift = second layer (vowels, श ष स ह, matras…).
+            // One-shot by default, double-tap locks it.
+            layout = if (shift == ShiftState.OFF) Layout.HINDI else Layout.HINDI_SHIFT
+        } else if (shift == ShiftState.OFF) {
+            // User cancelled an armed auto-capital — respect it until
+            // the next character is typed.
+            suppressAutoCap = true
+        }
+        feedback(Feedback.SHIFT)
+        if (shift == ShiftState.CAPS && !hindi) showToast("Caps lock ON")
     }
 
     /** Long-press repeat (backspace). No Tap Map recording for repeats. */
@@ -235,27 +526,95 @@ class InkKeysService :
         }
     }
 
-    private fun handleSuggestion(emoji: String) {
-        commit(" $emoji ")
-        feedback(Feedback.CLACK)
-        suggestions = emptyList()
+    private fun handleAltPick(text: String, key: KeyDef) {
+        commit(text)
+        feedback(Feedback.PICK)
+        afterCharCommit()
+        updateSuggestions()
+    }
+
+    private fun handleSuggestion(item: Suggestions.Item) {
+        if (item.isEmoji) {
+            commit(" ${item.text} ")
+            recentEmoji = Prefs.addRecentEmoji(this, item.text)
+        } else {
+            // Replace the current word with the suggestion + space.
+            val word = currentWord()
+            val ic = currentInputConnection
+            if (ic != null && word.isNotEmpty()) {
+                ic.beginBatchEdit()
+                ic.deleteSurroundingText(word.length, 0)
+                ic.commitText(item.text + " ", 1)
+                ic.endBatchEdit()
+            } else {
+                commit(item.text + " ")
+            }
+            if (shift == ShiftState.ON) shift = ShiftState.OFF
+            maybeAutoShift()
+        }
+        feedback(Feedback.PICK)
+        lastSpaceMs = 0L
+        updateSuggestions()
     }
 
     private fun handleEmojiPick(emoji: String) {
         commit(emoji)
-        feedback(Feedback.CLACK)
+        recentEmoji = Prefs.addRecentEmoji(this, emoji)
+        feedback(Feedback.PICK)
+        updateSuggestions()
     }
 
     private fun commit(text: String) {
         currentInputConnection?.commitText(text, 1)
     }
 
+    /** Space, with double-space → ". " when enabled. */
+    private fun commitSpace() {
+        val now = System.currentTimeMillis()
+        val ic = currentInputConnection
+        val canPeriod = settings.doubleSpace && !secureField && !emailField &&
+            layout != Layout.SYMBOLS && ic != null &&
+            now - lastSpaceMs < 420 && lastSpaceMs != 0L
+        if (canPeriod) {
+            val before = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
+            val beforeSpace = before.getOrNull(before.length - 2)
+            if (before.endsWith(" ") && beforeSpace != null &&
+                (beforeSpace.isLetterOrDigit() || beforeSpace in '\u0900'..'\u097F')
+            ) {
+                ic.beginBatchEdit()
+                ic.deleteSurroundingText(1, 0)
+                ic.commitText(". ", 1)
+                ic.endBatchEdit()
+                lastSpaceMs = 0L
+                return
+            }
+        }
+        commit(" ")
+        lastSpaceMs = now
+    }
+
+    /**
+     * Grapheme-safe delete: one whole cluster (matra, conjunct or ZWJ
+     * emoji) at a time, never half a surrogate or a dangling sign.
+     */
     private fun deleteOne() {
         val ic = currentInputConnection ?: return
         val selected = ic.getSelectedText(0)
         if (!selected.isNullOrEmpty()) {
             ic.commitText("", 1)
-        } else if (!ic.deleteSurroundingText(1, 0)) {
+            return
+        }
+        val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+        if (before.isEmpty()) {
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+            return
+        }
+        val iterator = BreakIterator.getCharacterInstance()
+        iterator.setText(before)
+        val boundary = iterator.preceding(before.length)
+        val deleteCount = if (boundary == BreakIterator.DONE) 1 else before.length - boundary
+        if (!ic.deleteSurroundingText(deleteCount.coerceAtLeast(1), 0)) {
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
         }
@@ -266,32 +625,69 @@ class InkKeysService :
         val opts = currentInputEditorInfo?.imeOptions ?: 0
         val action = opts and EditorInfo.IME_MASK_ACTION
         val noEnter = opts and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0
-        if (action != EditorInfo.IME_ACTION_NONE && !noEnter) {
+        val multiline = (currentInputEditorInfo?.inputType ?: 0) and
+            InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0
+        if (!multiline && action != EditorInfo.IME_ACTION_NONE && !noEnter) {
             ic.performEditorAction(action)
         } else {
             ic.commitText("\n", 1)
         }
     }
 
+    private fun moveCursor(direction: Int) {
+        val ic = currentInputConnection ?: return
+        val extracted = try {
+            ic.getExtractedText(ExtractedTextRequest(), 0)
+        } catch (_: Exception) {
+            null
+        }
+        if (extracted != null && extracted.selectionStart >= 0) {
+            val textLength = extracted.text?.length ?: 0
+            val absolute = extracted.startOffset + extracted.selectionStart
+            val pos = (absolute + direction)
+                .coerceIn(0, extracted.startOffset + textLength)
+            ic.setSelection(pos, pos)
+        } else {
+            val code = if (direction < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        }
+        updateSuggestions()
+    }
+
     private fun maybeAutoShift() {
+        if (!settings.autoCap || secureField || emailField || suppressAutoCap) return
         if (layout != Layout.ALPHA || shift == ShiftState.CAPS) return
-        val before = currentInputConnection?.getTextBeforeCursor(3, 0)?.toString().orEmpty()
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(3, 0)?.toString().orEmpty()
         if (before.isEmpty() || before.endsWith(". ") || before.endsWith("! ") ||
             before.endsWith("? ") || before.endsWith("\n")
         ) {
+            // Armed auto-capital: the shift key turns gold so the user
+            // can see the next letter will be capital — and cancel it.
             shift = ShiftState.ON
         }
     }
 
+    // ---- suggestions ---------------------------------------------------------
+
+    private fun currentWord(): String {
+        val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+        return Regex("[A-Za-z\u0900-\u097F\u200C\u200D]+$").find(before)?.value.orEmpty()
+    }
+
     private fun updateSuggestions() {
-        if (secureField || !settings.emoji) {
+        // No suggestions in password or email/URL fields — a tapped
+        // starter pill would inject "word + space" into the address.
+        if (secureField || emailField || !settings.suggestions || layout == Layout.SYMBOLS) {
             suggestions = emptyList()
             return
         }
-        val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString().orEmpty()
-        val word = Regex("[A-Za-z]+$").find(before)?.value.orEmpty()
-        suggestions = EmojiDict.suggest(word)
+        val hindi = settings.language == Prefs.LANG_HI
+        suggestions = Suggestions.suggest(currentWord(), hindi)
     }
+
+    // ---- field types ---------------------------------------------------------
 
     private fun isPasswordField(info: EditorInfo?): Boolean {
         val type = info?.inputType ?: return false
@@ -306,31 +702,118 @@ class InkKeysService :
         }
     }
 
-    // ---- sound + haptics ---------------------------------------------------
+    private fun isEmailOrUrlField(info: EditorInfo?): Boolean {
+        val type = info?.inputType ?: return false
+        if (type and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return false
+        val variation = type and InputType.TYPE_MASK_VARIATION
+        return variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+            variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS ||
+            variation == InputType.TYPE_TEXT_VARIATION_URI
+    }
 
-    private enum class Feedback { CLACK, BACK, SPACE, BELL }
+    private fun isNumberField(info: EditorInfo?): Boolean {
+        val type = info?.inputType ?: return false
+        val cls = type and InputType.TYPE_MASK_CLASS
+        return cls == InputType.TYPE_CLASS_NUMBER ||
+            cls == InputType.TYPE_CLASS_PHONE ||
+            cls == InputType.TYPE_CLASS_DATETIME
+    }
+
+    // ---- clipboard -------------------------------------------------------------
+
+    private fun capturePrimaryClip() {
+        // Hard gate, independent of the caller: never capture while the
+        // keyboard window is hidden or a password field is active.
+        if (!windowShown || secureField) return
+        val cm = clipboard ?: return
+        val clip = try {
+            cm.primaryClip
+        } catch (_: Exception) {
+            null
+        } ?: return
+        if (isSensitiveClip(clip)) return
+        val text = clip.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+        if (text.isBlank()) return
+        Prefs.addClip(this, text)?.let { clipHistory = it }
+    }
+
+    private fun isSensitiveClip(clip: ClipData): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return false
+        val extras: PersistableBundle = clip.description.extras ?: return false
+        return extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false)
+    }
+
+    private fun copySelection() {
+        val selected = currentInputConnection?.getSelectedText(0)?.toString().orEmpty()
+        if (selected.isBlank()) {
+            showToast("Select some text first")
+            return
+        }
+        clipboard?.setPrimaryClip(ClipData.newPlainText("InkKeys", selected))
+        // The clip listener captures it into history (non-password field).
+        feedback(Feedback.CLACK)
+        showToast("Copied")
+    }
+
+    // ---- sound + haptics -------------------------------------------------------
+
+    private enum class Feedback(
+        val vibMultiplier: Float,
+        val soundKind: Int, // 0 clack, 1 back, 2 space, 3 bell
+        val pitch: Float = 1f,
+    ) {
+        CLACK(1.0f, 0),
+        SPACE(1.2f, 2),
+        BACK(0.6f, 1),
+        BELL(1.4f, 3),
+        SHIFT(0.8f, 0, 1.18f),
+        LANG(1.0f, 0, 1.1f),
+        LAYER(1.0f, 0, 0.85f),
+        PICK(0.8f, 0, 1.0f),
+        POPUP(1.4f, 0, 1.08f),
+        CURSOR(0.5f, -1),
+        VOICE_START(1.4f, -1),
+    }
 
     private fun feedback(kind: Feedback) {
         // Password fields stay silent — a clack pattern can leak rhythm.
         if (settings.sound && !secureField) {
-            when (kind) {
-                Feedback.CLACK -> sounds.clack()
-                Feedback.BACK -> sounds.backspace()
-                Feedback.SPACE -> sounds.space()
-                Feedback.BELL -> sounds.bell()
+            when (kind.soundKind) {
+                0 -> sounds.clack(kind.pitch)
+                1 -> sounds.backspace()
+                2 -> sounds.space()
+                3 -> sounds.bell()
             }
         }
-        if (settings.haptics) {
-            val ms = when (kind) {
-                Feedback.BELL -> 20L
-                Feedback.SPACE -> 14L
-                else -> 11L
+        val baseMs = when (settings.vibLevel) {
+            1 -> 5L
+            2 -> 12L
+            3 -> 26L
+            else -> 0L
+        }
+        if (baseMs > 0) {
+            val ms = (baseMs * kind.vibMultiplier).roundToLong().coerceAtLeast(1L)
+            val baseAmp = when (settings.vibLevel) {
+                1 -> 80
+                2 -> 120
+                else -> 180
             }
-            vibrator?.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+            val amp = if (kind == Feedback.SPACE || kind == Feedback.BELL) {
+                (baseAmp + 30).coerceAtMost(255)
+            } else {
+                baseAmp
+            }
+            val vibrator = vibrator ?: return
+            val effect = if (vibrator.hasAmplitudeControl()) {
+                VibrationEffect.createOneShot(ms, amp)
+            } else {
+                VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE)
+            }
+            vibrator.vibrate(effect)
         }
     }
 
-    // ---- voice typing (possessed mode) -------------------------------------
+    // ---- voice typing (possessed mode) -----------------------------------------
 
     private fun startVoice() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -352,36 +835,61 @@ class InkKeysService :
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE,
+                if (settings.language == Prefs.LANG_HI) "hi-IN" else "en-IN",
+            )
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            // Prefer the phone's on-device recognizer; InkKeys itself
+            // has no internet permission either way.
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
-        listening = true
-        stripMessage = "Listening… speak now"
+        voiceCancelled = false
+        partialText = ""
+        rmsLevel = 0f
+        voiceState = VoiceState.CONNECTING
         rec.startListening(intent)
     }
 
-    private fun stopVoice() {
-        if (listening) {
-            recognizer?.stopListening()
-            listening = false
+    private fun stopVoice(cancel: Boolean) {
+        if (voiceState == VoiceState.IDLE) return
+        voiceCancelled = cancel
+        recognizer?.stopListening()
+        if (cancel) {
+            voiceState = VoiceState.IDLE
+            partialText = ""
+            rmsLevel = 0f
         }
     }
 
     private val recognitionListener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
-            stripMessage = "Listening… speak now"
+            if (!voiceCancelled) voiceState = VoiceState.LISTENING
         }
 
-        override fun onBeginningOfSpeech() {}
-        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBeginningOfSpeech() {
+            if (!voiceCancelled) voiceState = VoiceState.LISTENING
+        }
+
+        override fun onRmsChanged(rmsdB: Float) {
+            // rmsdB is roughly -2..10; normalize and smooth (fast attack,
+            // slower release) so the wave bars dance with the voice.
+            val level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+            rmsLevel = maxOf(level, rmsLevel * 0.72f)
+        }
+
         override fun onBufferReceived(buffer: ByteArray?) {}
+
         override fun onEndOfSpeech() {
-            listening = false
+            if (!voiceCancelled) voiceState = VoiceState.PROCESSING
         }
 
         override fun onError(error: Int) {
-            listening = false
+            voiceState = VoiceState.IDLE
+            partialText = ""
+            rmsLevel = 0f
+            if (voiceCancelled) return
             stripMessage = when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH -> "Did not catch that — try again"
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech heard — try again"
@@ -393,7 +901,10 @@ class InkKeysService :
         }
 
         override fun onResults(results: Bundle?) {
-            listening = false
+            voiceState = VoiceState.IDLE
+            partialText = ""
+            rmsLevel = 0f
+            if (voiceCancelled) return
             val text = results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()
@@ -411,7 +922,7 @@ class InkKeysService :
             val text = partialResults
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()
-            if (!text.isNullOrBlank()) stripMessage = text
+            if (!text.isNullOrBlank()) partialText = text
         }
 
         override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -426,17 +937,26 @@ class InkKeysService :
             } else {
                 text
             }
-            for (ch in sentence) {
-                waveChar = ch.lowercaseChar()
+            // Grapheme clusters, so Devanagari matras land whole.
+            val iterator = BreakIterator.getCharacterInstance()
+            iterator.setText(sentence)
+            var start = iterator.first()
+            var end = iterator.next()
+            while (end != BreakIterator.DONE) {
+                val cluster = sentence.substring(start, end)
+                waveChar = cluster.firstOrNull()?.lowercaseChar()
                 waveTick++
-                commit(ch.toString())
-                feedback(if (ch == ' ') Feedback.SPACE else Feedback.CLACK)
+                commit(cluster)
+                feedback(if (cluster == " ") Feedback.SPACE else Feedback.CLACK)
                 delay(95)
+                start = end
+                end = iterator.next()
             }
             commit(" ")
             feedback(Feedback.BELL)
             waveChar = null
             if (shift == ShiftState.ON) shift = ShiftState.OFF
+            maybeAutoShift()
             updateSuggestions()
         }
     }
