@@ -49,7 +49,7 @@ object KeyDefs {
 
     /** Top-row long-press digits: q→1 … p→0. */
     private val topDigits: Map<Char, String> =
-        "qwertyuiop".zip("1234567890".map { it.toString() }).toMap()
+        "qwertyuiop".toList().zip("1234567890".map { it.toString() }).toMap()
 
     fun alphaRows(shift: ShiftState, numberRow: Boolean, email: Boolean): List<List<KeyDef>> {
         val upper = shift != ShiftState.OFF
