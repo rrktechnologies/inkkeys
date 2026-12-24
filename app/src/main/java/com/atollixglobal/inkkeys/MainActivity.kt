@@ -45,9 +45,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,13 +71,15 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.atollixglobal.inkkeys.ui.BackspaceIcon
 import com.atollixglobal.inkkeys.ui.HomeIcon
 import com.atollixglobal.inkkeys.ui.PrivacyIcon
 import com.atollixglobal.inkkeys.ui.SettingsIcon
 import com.atollixglobal.inkkeys.ui.ThemesIcon
 import kotlin.math.roundToInt
 
-// InkKeys settings app — English UI, cream paper design, docked bottom nav.
+// InkKeys settings app — English UI, follows the keyboard theme,
+// docked bottom nav (never floating).
 class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_REQUEST_MIC = "request_mic"
@@ -83,12 +87,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Ink.applyTheme(Themes.byId(Prefs.settings(this).themeId))
         val askMic = intent?.getBooleanExtra(EXTRA_REQUEST_MIC, false) == true
         setContent { InkKeysApp(askMicOnStart = askMic) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        Ink.applyTheme(Themes.byId(Prefs.settings(this).themeId))
         setIntent(intent)
         val askMic = intent.getBooleanExtra(EXTRA_REQUEST_MIC, false)
         setContent { InkKeysApp(askMicOnStart = askMic) }
@@ -139,14 +145,27 @@ private fun InkKeysApp(askMicOnStart: Boolean) {
         settings = Prefs.settings(context)
     }
 
+    val theme = Themes.byId(settings.themeId)
+    // The app follows the machine: Midnight Black = black app.
+    LaunchedEffect(settings.themeId) { Ink.applyTheme(theme) }
     MaterialTheme(
-        colorScheme = lightColorScheme(
-            primary = Ink.Gold,
-            background = Ink.Bg,
-            surface = Ink.Surface,
-            onBackground = Ink.Text,
-            onSurface = Ink.Text,
-        ),
+        colorScheme = if (theme.isDark) {
+            darkColorScheme(
+                primary = theme.accent,
+                background = theme.plateBottom,
+                surface = theme.panelBg,
+                onBackground = theme.keyText,
+                onSurface = theme.keyText,
+            )
+        } else {
+            lightColorScheme(
+                primary = theme.accent,
+                background = theme.plateBottom,
+                surface = theme.panelBg,
+                onBackground = theme.keyText,
+                onSurface = theme.keyText,
+            )
+        },
     ) {
         Scaffold(
             containerColor = Ink.Bg,
@@ -157,7 +176,7 @@ private fun InkKeysApp(askMicOnStart: Boolean) {
                             selected = tab == t,
                             onClick = { tab = t },
                             icon = {
-                                val color = if (tab == t) Ink.Gold else Ink.Faint
+                                val color = if (tab == t) Ink.Accent else Ink.Faint
                                 when (t) {
                                     Tab.HOME -> HomeIcon(color, Modifier.size(23.dp))
                                     Tab.THEMES -> ThemesIcon(color, Modifier.size(23.dp))
@@ -169,8 +188,8 @@ private fun InkKeysApp(askMicOnStart: Boolean) {
                                 Text(t.label, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Ink.Gold,
-                                selectedTextColor = Ink.Gold,
+                                selectedIconColor = Ink.Accent,
+                                selectedTextColor = Ink.Accent,
                                 unselectedIconColor = Ink.Faint,
                                 unselectedTextColor = Ink.Faint,
                                 indicatorColor = Ink.SegTrack,
@@ -188,7 +207,7 @@ private fun InkKeysApp(askMicOnStart: Boolean) {
                     .padding(horizontal = 16.dp, vertical = 16.dp),
             ) {
                 when (tab) {
-                    Tab.HOME -> HomeTab(refreshTick, onThemes = { tab = Tab.THEMES })
+                    Tab.HOME -> HomeTab(refreshTick, theme, onThemes = { tab = Tab.THEMES })
                     Tab.THEMES -> ThemesTab(settings.themeId) { update(Prefs.KEY_THEME, it) }
                     Tab.SETTINGS -> SettingsTab(
                         settings = settings,
@@ -204,7 +223,7 @@ private fun InkKeysApp(askMicOnStart: Boolean) {
                 }
                 Spacer(Modifier.height(24.dp))
                 Text(
-                    "InkKeys v3.0.0 · Atollix Global",
+                    "InkKeys v4.0.0 · Atollix Global",
                     color = Ink.Faint,
                     fontSize = 13.sp,
                     modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -216,47 +235,102 @@ private fun InkKeysApp(askMicOnStart: Boolean) {
 
 // ---- shared pieces -----------------------------------------------------------
 
-/** The round metal-ring key from the keyboard, as a logo. */
+/**
+ * The lever key from the keyboard, as a logo: thin ring, plain
+ * face, a lever rod running below the disc and a small loop above.
+ */
 @Composable
-private fun LogoKey(sizeDp: Int = 84, letter: String = "I", theme: KbTheme = Themes.CreamClassic) {
+private fun LogoKey(sizeDp: Int = 84, letter: String = "I", theme: KbTheme = Themes.Porcelain) {
     Box(
-        modifier = Modifier
-            .size(sizeDp.dp)
-            .clip(CircleShape)
-            .background(
-                // Same 215-degree ring as the keyboard keys.
-                Brush.sweepGradient(
-                    *arrayOf(
-                        0.000f to Color(0xFFB2B2B2),
-                        0.097f to Color(0xFF757575),
-                        0.247f to Color(0xFFDCDCDC),
-                        0.347f to Color(0xFF7E7E7E),
-                        0.527f to Color(0xFFE9E9E9),
-                        0.727f to Color(0xFF8A8A8A),
-                        0.897f to Color(0xFFF2F2F2),
-                        1.000f to Color(0xFFB2B2B2),
-                    ),
-                ),
-            ),
+        modifier = Modifier.size(sizeDp.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding((sizeDp * 0.07f).dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.radialGradient(listOf(theme.keyFaceTop, theme.keyFaceBottom)),
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                letter,
-                color = theme.keyText,
-                fontSize = (sizeDp * 0.42f).sp,
-                fontFamily = FontFamily.Serif,
-                fontWeight = FontWeight.Bold,
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = size.width / 2f
+            val discR = size.width * 0.36f
+            val discCy = size.height * 0.46f
+            val rodColor = theme.rod
+            // Rod from the loop, behind the disc, out the bottom.
+            drawLine(
+                color = rodColor,
+                start = Offset(cx, size.height * 0.06f),
+                end = Offset(cx, size.height * 0.97f),
+                strokeWidth = size.width * 0.035f,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
             )
+            // Basket loop above the disc.
+            drawArc(
+                color = rodColor,
+                startAngle = 180f,
+                sweepAngle = 180f,
+                useCenter = false,
+                topLeft = Offset(cx - size.width * 0.07f, size.height * 0.02f),
+                size = androidx.compose.ui.geometry.Size(
+                    size.width * 0.14f,
+                    size.width * 0.14f,
+                ),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(
+                    width = size.width * 0.035f,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                ),
+            )
+            // Thin ring disc.
+            drawCircle(
+                brush = Brush.sweepGradient(theme.ringStops),
+                radius = discR,
+                center = Offset(cx, discCy),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(theme.keyFaceTop, theme.keyFaceBottom),
+                ),
+                radius = discR - size.width * 0.035f,
+                center = Offset(cx, discCy),
+            )
+        }
+        Text(
+            letter,
+            color = theme.keyText,
+            fontSize = (sizeDp * 0.34f).sp,
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.offset(y = (-sizeDp * 0.04f).dp),
+        )
+    }
+}
+
+/** Q W E R on lever rods + the red backspace, on a plate strip. */
+@Composable
+private fun MiniKeyboardPreview(theme: KbTheme) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Brush.verticalGradient(listOf(theme.plateTop, theme.plateBottom)))
+            .border(1.dp, theme.divider, RoundedCornerShape(18.dp))
+            .padding(vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            listOf("Q", "W", "E", "R").forEach { letter ->
+                LogoKey(sizeDp = 52, letter = letter, theme = theme)
+            }
+            // The one red key.
+            Box(
+                modifier = Modifier
+                    .width(56.dp)
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(17.dp))
+                    .background(
+                        Brush.radialGradient(listOf(theme.accent, theme.accentDeep)),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                BackspaceIcon(Color.White, Modifier.size(17.dp))
+            }
         }
     }
 }
@@ -280,7 +354,7 @@ private fun Title(text: String) {
         color = Ink.Text,
         fontSize = 23.sp,
         fontWeight = FontWeight.Bold,
-        fontFamily = FontFamily.Serif,
+        fontFamily = FontFamily.SansSerif,
     )
     Spacer(Modifier.height(6.dp))
 }
@@ -337,7 +411,7 @@ private fun isImeCurrent(context: Context): Boolean {
 }
 
 @Composable
-private fun HomeTab(refreshTick: Int, onThemes: () -> Unit) {
+private fun HomeTab(refreshTick: Int, theme: KbTheme, onThemes: () -> Unit) {
     val context = LocalContext.current
     val enabled = remember(refreshTick) { isImeEnabled(context) }
     val current = remember(refreshTick) { isImeCurrent(context) }
@@ -345,7 +419,7 @@ private fun HomeTab(refreshTick: Int, onThemes: () -> Unit) {
 
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
         Spacer(Modifier.height(10.dp))
-        LogoKey()
+        MiniKeyboardPreview(theme)
         Spacer(Modifier.height(14.dp))
         Text(
             "Your keyboard,\nlike a typewriter.",
@@ -353,12 +427,12 @@ private fun HomeTab(refreshTick: Int, onThemes: () -> Unit) {
             fontSize = 31.sp,
             lineHeight = 37.sp,
             fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Serif,
+            fontFamily = FontFamily.SansSerif,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            "Round keys. A real clack on every press. A bell at the end of the line. " +
+            "Small round keys on lever rods, one red key. A real clack on every press. " +
                 "English and Hindi, in WhatsApp, notes, everywhere.",
             color = Ink.Muted,
             fontSize = 14.5.sp,
@@ -435,7 +509,7 @@ private fun TypewriterPaper(value: String, onValueChange: (String) -> Unit) {
                 .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0xFFFFFDF6), Color(0xFFFBF3DF)),
+                        listOf(Ink.Surface, Ink.Bg),
                     ),
                 )
                 .border(
@@ -465,8 +539,8 @@ private fun TypewriterPaper(value: String, onValueChange: (String) -> Unit) {
             }
             Text(
                 "InkKeys",
-                color = Ink.BrandTan,
-                fontFamily = FontFamily.Serif,
+                color = Ink.BrandGrey,
+                fontFamily = FontFamily.SansSerif,
                 fontSize = 11.sp,
                 letterSpacing = 3.sp,
                 modifier = Modifier
@@ -479,7 +553,7 @@ private fun TypewriterPaper(value: String, onValueChange: (String) -> Unit) {
                 placeholder = {
                     Text(
                         "Dear friend,",
-                        color = Ink.BrandTan,
+                        color = Ink.BrandGrey,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 17.sp,
                     )
@@ -491,9 +565,9 @@ private fun TypewriterPaper(value: String, onValueChange: (String) -> Unit) {
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent,
                     unfocusedContainerColor = Color.Transparent,
-                    focusedTextColor = Color(0xFF26221C),
-                    unfocusedTextColor = Color(0xFF26221C),
-                    cursorColor = Color(0xFF26221C),
+                    focusedTextColor = Ink.Text,
+                    unfocusedTextColor = Ink.Text,
+                    cursorColor = Ink.Text,
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent,
                 ),
@@ -553,7 +627,7 @@ private fun StepRow(number: Int, done: Boolean, title: String, detail: String) {
             modifier = Modifier
                 .size(30.dp)
                 .clip(CircleShape)
-                .background(if (done) Ink.Green else Ink.Gold),
+                .background(if (done) Ink.Green else Ink.Accent),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -602,7 +676,7 @@ private fun ThemesTab(selectedId: String, onSelect: (String) -> Unit) {
                 .background(Ink.Surface)
                 .border(
                     width = 2.dp,
-                    color = if (selected) Ink.GoldLight else Ink.Border,
+                    color = if (selected) Ink.Accent else Ink.Border,
                     shape = RoundedCornerShape(16.dp),
                 )
                 .clickable { onSelect(theme.id) }
@@ -622,7 +696,7 @@ private fun ThemesTab(selectedId: String, onSelect: (String) -> Unit) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(3.dp)
+                                .padding(1.2.dp)
                                 .clip(CircleShape)
                                 .background(theme.keyFaceTop),
                             contentAlignment = Alignment.Center,
@@ -630,8 +704,8 @@ private fun ThemesTab(selectedId: String, onSelect: (String) -> Unit) {
                             Text(
                                 letter,
                                 color = theme.keyText,
-                                fontFamily = FontFamily.Serif,
-                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = FontWeight.Medium,
                                 fontSize = 12.sp,
                             )
                         }
@@ -646,10 +720,10 @@ private fun ThemesTab(selectedId: String, onSelect: (String) -> Unit) {
                 modifier = Modifier
                     .size(25.dp)
                     .clip(CircleShape)
-                    .background(if (selected) Ink.GoldLight else Color.Transparent)
+                    .background(if (selected) Ink.Accent else Color.Transparent)
                     .border(
                         2.dp,
-                        if (selected) Ink.GoldLight else Ink.CheckRing,
+                        if (selected) Ink.Accent else Ink.CheckRing,
                         CircleShape,
                     ),
                 contentAlignment = Alignment.Center,
@@ -671,44 +745,49 @@ private fun ThemesTab(selectedId: String, onSelect: (String) -> Unit) {
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .background(Brush.verticalGradient(listOf(theme.plateTop, theme.plateBottom)))
-                .padding(vertical = 16.dp),
+                .border(1.dp, theme.divider, RoundedCornerShape(18.dp))
+                .padding(vertical = 14.dp),
             contentAlignment = Alignment.Center,
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 listOf("I", "N", "K").forEach { letter ->
                     LogoKey(sizeDp = 46, letter = letter, theme = theme)
                 }
+                // Long plain space pill, no text.
                 Box(
                     modifier = Modifier
-                        .width(92.dp)
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xFFB9B9B9)),
+                        .width(84.dp)
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(Brush.sweepGradient(theme.ringStops)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(3.dp)
-                            .clip(RoundedCornerShape(17.dp))
+                            .padding(1.8.dp)
+                            .clip(RoundedCornerShape(13.dp))
                             .background(
                                 Brush.radialGradient(
                                     listOf(theme.keyFaceTop, theme.keyFaceBottom),
                                 ),
                             ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            "SPACE",
-                            color = theme.keyText,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 3.sp,
-                        )
-                    }
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .width(48.dp)
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(
+                            Brush.radialGradient(listOf(theme.accent, theme.accentDeep)),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BackspaceIcon(Color.White, Modifier.size(15.dp))
                 }
             }
         }
@@ -742,7 +821,7 @@ private fun SettingsTab(
             }
             Text(
                 "${settings.heightPercent}%",
-                color = Ink.Gold,
+                color = Ink.Accent,
                 fontWeight = FontWeight.Bold,
                 fontSize = 15.sp,
             )
@@ -755,8 +834,8 @@ private fun SettingsTab(
             valueRange = 80f..118f,
             steps = 37,
             colors = SliderDefaults.colors(
-                thumbColor = Ink.Gold,
-                activeTrackColor = Ink.Gold,
+                thumbColor = Ink.Accent,
+                activeTrackColor = Ink.Accent,
                 inactiveTrackColor = Ink.SwitchOff,
             ),
         )
@@ -898,7 +977,7 @@ private fun SettingsTab(
         Title("Voice typing")
         Sub(
             if (micGranted) {
-                "Microphone allowed. Tap the mic on the keyboard toolbar and speak — the keys wave and type by themselves."
+                "Microphone allowed. Tap the mic on the keyboard strip and speak — the keys wave and type by themselves."
             } else {
                 "InkKeys asks for the microphone only when you use voice typing. Your phone's own speech service does the listening."
             },
@@ -1001,7 +1080,7 @@ private fun ToggleRow(title: String, detail: String, checked: Boolean, onChange:
             onCheckedChange = onChange,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = Ink.Gold,
+                checkedTrackColor = Ink.Accent,
                 uncheckedThumbColor = Color.White,
                 uncheckedTrackColor = Ink.SwitchOff,
                 uncheckedBorderColor = Color.Transparent,
@@ -1017,6 +1096,7 @@ private fun ToggleRow(title: String, detail: String, checked: Boolean, onChange:
 private fun PrivacyTab(refreshTick: Int, onChanged: () -> Unit) {
     val context = LocalContext.current
     val clipCount = remember(refreshTick) { Prefs.clipHistory(context).size }
+    val learnedCount = remember(refreshTick) { Prefs.userWordCount(context) }
     Title("Privacy")
     Sub("A keyboard can see everything you type — so ours is built so nothing can leave.")
     Spacer(Modifier.height(16.dp))
@@ -1064,6 +1144,24 @@ private fun PrivacyTab(refreshTick: Int, onChanged: () -> Unit) {
         Spacer(Modifier.height(10.dp))
         LightButton("Clear Tap Map") {
             Prefs.clearTapMap(context)
+            onChanged()
+        }
+        Spacer(Modifier.height(16.dp))
+        Title("Learned words")
+        Sub(
+            if (learnedCount == 0) {
+                "No learned words yet. Words you finish with a space are " +
+                    "remembered on this phone so suggestions learn your names " +
+                    "and Hinglish. Never from password fields or incognito."
+            } else {
+                "$learnedCount learned word${if (learnedCount == 1) "" else "s"} " +
+                    "on this phone, used only to rank suggestions. " +
+                    "Never learned from password fields or incognito."
+            },
+        )
+        Spacer(Modifier.height(12.dp))
+        LightButton("Clear learned words") {
+            Prefs.clearUserWords(context)
             onChanged()
         }
     }

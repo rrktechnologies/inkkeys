@@ -35,6 +35,9 @@ object Prefs {
     const val KEY_TAPMAP_TOAST = "tapmap_toast_shown"
     const val KEY_RECENT_EMOJI = "recent_emoji"
     const val KEY_CLIP_HISTORY = "clip_history"
+    // Learned words / bigrams (personal dictionary, on-device only).
+    const val KEY_USER_WORDS = "user_words"
+    const val KEY_USER_BIGRAMS = "user_bigrams"
 
     const val LANG_EN = "en"
     const val LANG_HI = "hi"
@@ -278,5 +281,114 @@ object Prefs {
 
     fun clearTapMap(context: Context) {
         prefs(context).edit().remove(KEY_TAP_DOTS).remove(KEY_TAP_BIAS).apply()
+    }
+
+    // ---- Learned words (personal dictionary) -------------------------------
+    // Words the user actually types, counted on this phone only.
+    // Never learned from password/email/URL fields or incognito
+    // (enforced by the service). Caps keep the JSON small: the
+    // least-used entries are dropped first.
+
+    const val MAX_USER_WORDS = 500
+    const val MAX_USER_BIGRAMS = 800
+
+    /** "en:word" / "hi:word" -> count, so one map serves both languages. */
+    fun userWords(context: Context): Map<String, Int> {
+        val raw = prefs(context).getString(KEY_USER_WORDS, null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val map = mutableMapOf<String, Int>()
+            obj.keys().forEach { k -> map[k] = obj.getInt(k) }
+            map
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    /** "en:prev" -> (next -> count). */
+    fun userBigrams(context: Context): Map<String, Map<String, Int>> {
+        val raw = prefs(context).getString(KEY_USER_BIGRAMS, null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val map = mutableMapOf<String, MutableMap<String, Int>>()
+            obj.keys().forEach { k ->
+                val inner = obj.getJSONObject(k)
+                val nexts = mutableMapOf<String, Int>()
+                inner.keys().forEach { n -> nexts[n] = inner.getInt(n) }
+                map[k] = nexts
+            }
+            map
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun userWordCount(context: Context): Int = userWords(context).size
+
+    /**
+     * Learn one finished word and, when known, the word before it.
+     * Returns the fresh maps so the service can hand them straight
+     * to Suggestions without re-reading prefs.
+     */
+    fun learnWord(
+        context: Context,
+        hindi: Boolean,
+        word: String,
+        prevWord: String?,
+    ): Pair<Map<String, Int>, Map<String, Map<String, Int>>> {
+        val lang = if (hindi) LANG_HI else LANG_EN
+        val clean = word.trim()
+        val words = userWords(context).toMutableMap()
+        if (clean.length >= 2) {
+            val key = "$lang:$clean"
+            words[key] = (words[key] ?: 0) + 1
+            if (words.size > MAX_USER_WORDS) {
+                val keep = words.entries.sortedByDescending { it.value }
+                    .take(MAX_USER_WORDS).map { it.key }.toSet()
+                words.keys.retainAll(keep)
+            }
+        }
+        val bigrams = userBigrams(context)
+            .mapValues { it.value.toMutableMap() }.toMutableMap()
+        val prev = prevWord?.trim().orEmpty()
+        if (prev.length >= 1 && clean.length >= 2) {
+            val key = "$lang:${if (hindi) prev else prev.lowercase()}"
+            val nexts = bigrams.getOrPut(key) { mutableMapOf() }
+            nexts[clean] = (nexts[clean] ?: 0) + 1
+            val totalPairs = bigrams.values.sumOf { it.size }
+            if (totalPairs > MAX_USER_BIGRAMS) {
+                // Drop the least-used prev entries until under the cap.
+                val sorted = bigrams.entries
+                    .sortedByDescending { entry -> entry.value.values.maxOrNull() ?: 0 }
+                var pairs = 0
+                val keep = mutableSetOf<String>()
+                for (entry in sorted) {
+                    if (pairs + entry.value.size > MAX_USER_BIGRAMS) continue
+                    keep += entry.key
+                    pairs += entry.value.size
+                }
+                bigrams.keys.retainAll(keep)
+            }
+        }
+        val wordsObj = JSONObject()
+        words.forEach { (k, v) -> wordsObj.put(k, v) }
+        val bigramsObj = JSONObject()
+        bigrams.forEach { (k, nexts) ->
+            val inner = JSONObject()
+            nexts.forEach { (n, c) -> inner.put(n, c) }
+            bigramsObj.put(k, inner)
+        }
+        prefs(context).edit()
+            .putString(KEY_USER_WORDS, wordsObj.toString())
+            .putString(KEY_USER_BIGRAMS, bigramsObj.toString())
+            .apply()
+        return words to bigrams
+    }
+
+    fun clearUserWords(context: Context) {
+        prefs(context).edit()
+            .remove(KEY_USER_WORDS)
+            .remove(KEY_USER_BIGRAMS)
+            .apply()
     }
 }

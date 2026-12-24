@@ -1,13 +1,13 @@
 package com.atollixglobal.inkkeys.ime
 
 enum class KeyAction {
-    CHAR, SHIFT, BACKSPACE, SPACE, ENTER, SYMBOLS, ALPHA, COMMA, PERIOD,
+    CHAR, SHIFT, BACKSPACE, SPACE, ENTER, SYMBOLS, ALPHA, COMMA, PERIOD, EMOJI,
 }
 
 /** Which letter/symbol layer the rows show. Panels sit on top of this. */
 enum class Layout { ALPHA, HINDI, HINDI_SHIFT, SYMBOLS }
 
-enum class Panel { NONE, EMOJI, CLIPBOARD }
+enum class Panel { NONE, EMOJI, CLIPBOARD, MENU }
 
 enum class ShiftState { OFF, ON, CAPS }
 
@@ -16,9 +16,10 @@ enum class ShiftState { OFF, ON, CAPS }
  * so rows always fill the screen width exactly on any phone.
  * [alts] are long-press alternates, each a full grapheme string
  * (e.g. "क्ष" is one button, never split into codepoints).
- * [small] = fixed 11sp label (123/ABC/number row); [hindi] = Devanagari
- * label sizing. Wide keys (weight > 1.05) render as pills, the rest as
- * round typewriter keys.
+ * [small] = fixed small label (123/ABC/number row); [hindi] =
+ * Devanagari label sizing. Wide keys (weight > 1.05) render as pills,
+ * the rest as small round lever keys. [faceCapDp] caps the visible
+ * face (Hindi matra keys) without shrinking the touch cell.
  */
 data class KeyDef(
     val id: String,
@@ -29,6 +30,7 @@ data class KeyDef(
     val alts: List<String> = emptyList(),
     val small: Boolean = false,
     val hindi: Boolean = false,
+    val faceCapDp: Float? = null,
 )
 
 object KeyDefs {
@@ -71,8 +73,8 @@ object KeyDefs {
         rows += bottomRow(
             layerLabel = "123",
             layerAction = KeyAction.SYMBOLS,
-            spaceLabel = "SPACE",
             email = email,
+            symbols = false,
         )
         return rows
     }
@@ -150,24 +152,24 @@ object KeyDefs {
     }
 
     private fun hindiBottomRow(): List<KeyDef> = listOf(
-        KeyDef("layer", "123", KeyAction.SYMBOLS, weight = 1.34f, small = true),
-        hindiKey("का", "ा"),
-        hindiKey("कि", "ि"),
-        KeyDef("space", "स्पेस", KeyAction.SPACE, output = " ", weight = 3.1f, hindi = true),
-        hindiKey("की", "ी"),
-        KeyDef("enter", "ENTER", KeyAction.ENTER, weight = 1.34f),
+        KeyDef("layer", "123", KeyAction.SYMBOLS, weight = 1.25f, small = true),
+        hindiKey("का", "ा").copy(faceCapDp = 26f),
+        hindiKey("कि", "ि").copy(faceCapDp = 26f),
+        KeyDef("space", "", KeyAction.SPACE, output = " ", weight = 2.6f, hindi = true),
+        hindiKey("की", "ी").copy(faceCapDp = 26f),
+        KeyDef("emoji", "EMOJI", KeyAction.EMOJI, weight = 0.95f),
+        KeyDef("enter", "ENTER", KeyAction.ENTER, weight = 1.45f),
     )
 
     // ---- Numbers / symbols -------------------------------------------------
 
-    fun symbolRows(spaceLabel: String, spaceHindi: Boolean): List<List<KeyDef>> {
+    fun symbolRows(spaceHindi: Boolean): List<List<KeyDef>> {
         fun chars(row: String, alts: Map<Char, List<String>> = emptyMap()) = row.map { c ->
             KeyDef(
                 id = "s_$c",
                 label = c.toString(),
                 output = c.toString(),
                 alts = alts[c].orEmpty(),
-                small = c.isDigit(),
             )
         }
         return listOf(
@@ -194,36 +196,44 @@ object KeyDefs {
             bottomRow(
                 layerLabel = "ABC",
                 layerAction = KeyAction.ALPHA,
-                spaceLabel = spaceLabel,
                 spaceHindi = spaceHindi,
                 email = false,
+                symbols = true,
             ),
         )
     }
 
     /**
-     * Bottom row. Emoji and mic live on the toolbar in v2, so they are
-     * not duplicated here — the space key gets the room instead.
+     * Bottom row, v4: [123 pill] [emoji circle] [long space pill,
+     * no text] [. circle] [enter pill]. Comma lives on the period
+     * key's long-press alts (and directly in the symbols layout);
+     * in email fields the period key becomes @.
      */
     private fun bottomRow(
         layerLabel: String,
         layerAction: KeyAction,
-        spaceLabel: String,
         spaceHindi: Boolean = false,
         email: Boolean,
+        symbols: Boolean,
     ): List<KeyDef> = listOf(
-        KeyDef("layer", layerLabel, layerAction, weight = 1.34f, small = true),
-        if (email) {
-            KeyDef("comma", "@", KeyAction.COMMA, output = "@")
-        } else {
-            KeyDef("comma", ",", KeyAction.COMMA, output = ",")
+        KeyDef("layer", layerLabel, layerAction, weight = 1.25f, small = true),
+        KeyDef("emoji", "EMOJI", KeyAction.EMOJI, weight = 0.95f),
+        KeyDef("space", "", KeyAction.SPACE, output = " ", weight = 3.9f, hindi = spaceHindi),
+        when {
+            symbols -> KeyDef("comma", ",", KeyAction.COMMA, output = ",", weight = 0.95f)
+            email -> KeyDef(
+                "period", "@", KeyAction.PERIOD, output = "@", weight = 0.95f,
+                alts = listOf(".", ",", "?", "!"),
+            )
+            else -> KeyDef(
+                "period", ".", KeyAction.PERIOD, output = ".", weight = 0.95f,
+                alts = listOf(",", "?", "!", ";", "'"),
+            )
         },
-        KeyDef("space", spaceLabel, KeyAction.SPACE, output = " ", weight = 3.1f, hindi = spaceHindi),
-        KeyDef("period", ".", KeyAction.PERIOD, output = "."),
-        KeyDef("enter", "ENTER", KeyAction.ENTER, weight = 1.34f),
+        KeyDef("enter", "ENTER", KeyAction.ENTER, weight = 1.45f),
     )
 
-    // ---- Emoji categories (exact mockup lists, 20 each) --------------------
+    // ---- Emoji categories (20 each) ----------------------------------------
 
     val emojiCategories: List<Pair<String, List<String>>> = listOf(
         "Smileys" to listOf(

@@ -99,7 +99,9 @@ class InkKeysService :
     private var nextBoost by mutableStateOf<Map<Char, Float>>(emptyMap())
     private var clipHistory by mutableStateOf<List<Prefs.ClipItem>>(emptyList())
     private var recentEmoji by mutableStateOf<List<String>>(emptyList())
-    private var resizeOpen by mutableStateOf(false)
+    // Incognito (ghost): session only, never saved to prefs.
+    // Reset when the keyboard window hides.
+    private var incognito by mutableStateOf(false)
 
     /**
      * True only between onWindowShown and onWindowHidden. Clipboard
@@ -144,6 +146,9 @@ class InkKeysService :
                     tapFlushJob = null
                 }
             }
+            // Learned words changed (our own learn writes, or Clear
+            // in Settings): refresh the suggestion engine's copy.
+            Prefs.KEY_USER_WORDS, Prefs.KEY_USER_BIGRAMS -> refreshUserData()
             Prefs.KEY_CLIP_HISTORY -> clipHistory = Prefs.clipHistory(this)
             Prefs.KEY_RECENT_EMOJI -> recentEmoji = Prefs.recentEmoji(this)
             // Real settings keys (and null = clear()): reload settings
@@ -170,7 +175,7 @@ class InkKeysService :
      * by a password manager are stored. History never leaves the phone.
      */
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
-        if (windowShown && !secureField) capturePrimaryClip()
+        if (windowShown && !secureField && !incognito) capturePrimaryClip()
     }
 
     override fun onCreate() {
@@ -178,6 +183,8 @@ class InkKeysService :
         savedStateController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         sounds = SoundPlayer(this)
+        Suggestions.init(this)
+        refreshUserData()
         vibrator = getSystemService(VIBRATOR_SERVICE) as? Vibrator
         settings = Prefs.settings(this)
         biasCache = Prefs.tapBias(this)
@@ -217,11 +224,15 @@ class InkKeysService :
                     partialText = partialText,
                     waveChar = waveChar,
                     waveTick = waveTick,
-                    bias = if (settings.tapMap && !secureField) biasCache else emptyMap(),
-                    nextBoost = if (secureField) emptyMap() else nextBoost,
+                    bias = if (settings.tapMap && !secureField && !incognito) {
+                        biasCache
+                    } else {
+                        emptyMap()
+                    },
+                    nextBoost = if (secureField || incognito) emptyMap() else nextBoost,
                     clipHistory = clipHistory,
                     recentEmoji = recentEmoji,
-                    resizeOpen = resizeOpen,
+                    incognito = incognito,
                     windowShown = windowShown,
                     callbacks = KbCallbacks(
                         onKey = ::handleKey,
@@ -282,7 +293,6 @@ class InkKeysService :
         secureField = isPasswordField(info)
         emailField = isEmailOrUrlField(info)
         panel = Panel.NONE
-        resizeOpen = false
         stripMessage = null
         suppressAutoCap = false
         lastSpaceMs = 0L
@@ -319,6 +329,8 @@ class InkKeysService :
         // First: stop clipboard capture and (via the UI effect) any
         // backspace-repeat / long-press timer still running.
         windowShown = false
+        // Incognito is session-only: keyboard band, incognito off.
+        incognito = false
         possessedJob?.cancel()
         stopVoice(cancel = true)
         flushTapMap()
@@ -376,8 +388,42 @@ class InkKeysService :
                 feedback(Feedback.CURSOR)
             }
             ToolbarAction.RESIZE -> {
-                resizeOpen = !resizeOpen
+                // Size now lives in the ghost menu.
+                panel = Panel.MENU
                 feedback(Feedback.CLACK)
+            }
+            ToolbarAction.GHOST -> {
+                panel = if (panel == Panel.MENU) Panel.NONE else Panel.MENU
+                feedback(Feedback.CLACK)
+            }
+            ToolbarAction.INCOGNITO -> {
+                if (!secureField) {
+                    incognito = !incognito
+                    feedback(Feedback.CLACK)
+                    showToast(
+                        if (incognito) {
+                            "Incognito on — nothing is learned"
+                        } else {
+                            "Incognito off"
+                        },
+                    )
+                    updateSuggestions()
+                }
+            }
+            ToolbarAction.NUMBER_ROW -> {
+                val next = !settings.numberRow
+                settings = settings.copy(numberRow = next)
+                Prefs.put(this, Prefs.KEY_NUM_ROW, next)
+                feedback(Feedback.CLACK)
+            }
+            ToolbarAction.THEME_CYCLE -> {
+                val themes = Themes.all
+                val index = themes.indexOfFirst { it.id == settings.themeId }
+                val next = themes[(index + 1).mod(themes.size)]
+                settings = settings.copy(themeId = next.id)
+                Prefs.put(this, Prefs.KEY_THEME, next.id)
+                feedback(Feedback.CLACK)
+                showToast(next.name)
             }
             ToolbarAction.SETTINGS -> {
                 feedback(Feedback.CLACK)
@@ -466,7 +512,7 @@ class InkKeysService :
      */
     private fun handleKey(key: KeyDef, dxFrac: Float, dyFrac: Float, normX: Float, normY: Float) {
         stripMessage = null
-        if (settings.tapMap && !secureField && key.action == KeyAction.CHAR) {
+        if (settings.tapMap && !secureField && !incognito && key.action == KeyAction.CHAR) {
             recordTap(key, dxFrac, dyFrac, normX, normY)
         }
         when (key.action) {
@@ -476,6 +522,7 @@ class InkKeysService :
                 afterCharCommit()
             }
             KeyAction.SPACE -> {
+                learnCurrentWord()
                 commitSpace()
                 feedback(Feedback.SPACE)
                 afterCharCommit()
@@ -495,6 +542,10 @@ class InkKeysService :
             KeyAction.SYMBOLS -> {
                 layout = Layout.SYMBOLS
                 feedback(Feedback.LAYER)
+            }
+            KeyAction.EMOJI -> {
+                panel = if (panel == Panel.EMOJI) Panel.NONE else Panel.EMOJI
+                feedback(Feedback.CLACK)
             }
             KeyAction.ALPHA -> {
                 layout = if (settings.language == Prefs.LANG_HI) Layout.HINDI else Layout.ALPHA
@@ -557,12 +608,10 @@ class InkKeysService :
     }
 
     private fun handleSuggestion(item: Suggestions.Item) {
+        val word = currentWord()
+        val prev = previousWord(word)
         if (item.isEmoji) {
-            commit(" ${item.text} ")
-            recentEmoji = Prefs.addRecentEmoji(this, item.text)
-        } else {
-            // Replace the current word with the suggestion + space.
-            val word = currentWord()
+            // Replace the typed word with the emoji + one space.
             val ic = currentInputConnection
             if (ic != null && word.isNotEmpty()) {
                 ic.beginBatchEdit()
@@ -572,6 +621,21 @@ class InkKeysService :
             } else {
                 commit(item.text + " ")
             }
+            if (!secureField && !incognito) {
+                recentEmoji = Prefs.addRecentEmoji(this, item.text)
+            }
+        } else {
+            // Replace the current word with the suggestion + space.
+            val ic = currentInputConnection
+            if (ic != null && word.isNotEmpty()) {
+                ic.beginBatchEdit()
+                ic.deleteSurroundingText(word.length, 0)
+                ic.commitText(item.text + " ", 1)
+                ic.endBatchEdit()
+            } else {
+                commit(item.text + " ")
+            }
+            learnWord(item.text, prev)
             if (shift == ShiftState.ON) shift = ShiftState.OFF
             maybeAutoShift()
         }
@@ -582,7 +646,9 @@ class InkKeysService :
 
     private fun handleEmojiPick(emoji: String) {
         commit(emoji)
-        recentEmoji = Prefs.addRecentEmoji(this, emoji)
+        if (!secureField && !incognito) {
+            recentEmoji = Prefs.addRecentEmoji(this, emoji)
+        }
         feedback(Feedback.PICK)
         updateSuggestions()
     }
@@ -686,32 +752,120 @@ class InkKeysService :
         if (before.isEmpty() || before.endsWith(". ") || before.endsWith("! ") ||
             before.endsWith("? ") || before.endsWith("\n")
         ) {
-            // Armed auto-capital: the shift key turns gold so the user
-            // can see the next letter will be capital — and cancel it.
+            // Armed auto-capital: the shift key fills dark so the
+            // user can see the next letter will be capital — and
+            // cancel it with one tap.
             shift = ShiftState.ON
         }
     }
 
     // ---- suggestions ---------------------------------------------------------
 
+    /**
+     * The word being typed. English keeps apostrophes inside the
+     * word ("I'm" is one word, not "m"); Hindi takes the whole
+     * Devanagari run including matras and joiners.
+     */
     private fun currentWord(): String {
         val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString().orEmpty()
-        return Regex("[A-Za-z\u0900-\u097F\u200C\u200D]+$").find(before)?.value.orEmpty()
+        val hindi = settings.language == Prefs.LANG_HI
+        val regex = if (hindi) {
+            Regex("[\u0900-\u097F\u200C\u200D]+$")
+        } else {
+            Regex("[A-Za-z]+(?:'[A-Za-z]*)?$")
+        }
+        return regex.find(before)?.value.orEmpty()
+    }
+
+    /**
+     * The finished word before [current] (for next-word prediction
+     * and bigram learning), or null at a field/sentence start.
+     */
+    private fun previousWord(current: String): String? {
+        val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+        val head = if (current.isNotEmpty() && before.endsWith(current)) {
+            before.dropLast(current.length)
+        } else {
+            before
+        }
+        val trimmed = head.trimEnd()
+        if (trimmed.isEmpty()) return null
+        // Sentence boundary: starters, not predictions.
+        if (trimmed.last() in ".!?।\n") return null
+        val hindi = settings.language == Prefs.LANG_HI
+        val regex = if (hindi) {
+            Regex("[\u0900-\u097F\u200C\u200D]+$")
+        } else {
+            Regex("[A-Za-z]+(?:'[A-Za-z]*)?$")
+        }
+        return regex.find(trimmed)?.value
+    }
+
+    private fun sentenceStart(): Boolean {
+        val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+        val trimmed = before.trimEnd()
+        return trimmed.isEmpty() || trimmed.last() in ".!?।\n"
     }
 
     private fun updateSuggestions() {
-        // No suggestions in password or email/URL fields — a tapped
-        // starter pill would inject "word + space" into the address.
-        if (secureField || emailField || !settings.suggestions || layout == Layout.SYMBOLS) {
+        // No suggestions in password or email/URL fields, in
+        // incognito, or on the symbols layer. The strip centre
+        // simply stays empty — no lecture text.
+        if (secureField || emailField || incognito || !settings.suggestions ||
+            layout == Layout.SYMBOLS
+        ) {
             suggestions = emptyList()
             nextBoost = emptyMap()
             return
         }
         val hindi = settings.language == Prefs.LANG_HI
         val word = currentWord()
-        suggestions = Suggestions.suggest(word, hindi)
+        suggestions = if (word.isEmpty()) {
+            Suggestions.nextWord(previousWord(word), hindi, sentenceStart())
+        } else {
+            Suggestions.suggest(word, hindi)
+        }
         // Likely next letters get a bigger invisible hitbox.
         nextBoost = Suggestions.nextLetterBoost(word, hindi)
+    }
+
+    // ---- learning (on-device personal dictionary) ---------------------------
+
+    private fun refreshUserData() {
+        val words = Prefs.userWords(this)
+        val bigrams = Prefs.userBigrams(this)
+        fun splitWords(lang: String): Map<String, Int> =
+            words.filterKeys { it.startsWith("$lang:") }
+                .mapKeys { it.key.removePrefix("$lang:") }
+        fun splitBigrams(lang: String): Map<String, Map<String, Int>> =
+            bigrams.filterKeys { it.startsWith("$lang:") }
+                .mapKeys { it.key.removePrefix("$lang:") }
+        Suggestions.setUserData(
+            wordsEn = splitWords(Prefs.LANG_EN),
+            wordsHi = splitWords(Prefs.LANG_HI),
+            bigramsEn = splitBigrams(Prefs.LANG_EN),
+            bigramsHi = splitBigrams(Prefs.LANG_HI),
+        )
+    }
+
+    private fun canLearn(): Boolean =
+        !secureField && !emailField && !incognito && settings.suggestions &&
+            layout != Layout.SYMBOLS
+
+    private fun learnWord(word: String, prevWord: String?) {
+        if (!canLearn()) return
+        val clean = word.trim()
+        if (clean.length < 2) return
+        if (!clean.all { it.isLetter() || it == '\'' || it in '\u0900'..'\u097F' }) return
+        val hindi = settings.language == Prefs.LANG_HI
+        Prefs.learnWord(this, hindi, clean, prevWord)
+        refreshUserData()
+    }
+
+    /** Space pressed: the word just finished gets learned. */
+    private fun learnCurrentWord() {
+        val word = currentWord()
+        if (word.length >= 2) learnWord(word, previousWord(word))
     }
 
     // ---- field types ---------------------------------------------------------
@@ -751,7 +905,7 @@ class InkKeysService :
     private fun capturePrimaryClip() {
         // Hard gate, independent of the caller: never capture while the
         // keyboard window is hidden or a password field is active.
-        if (!windowShown || secureField) return
+        if (!windowShown || secureField || incognito) return
         val cm = clipboard ?: return
         val clip = try {
             cm.primaryClip
