@@ -44,7 +44,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.changedToDown
-import androidx.compose.ui.input.pointer.changedToUpOrCanceled
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -181,7 +180,7 @@ fun KeyboardUi(
                                         change.consume()
                                     }
                                 }
-                                change.changedToUpOrCanceled() -> {
+                                (!change.pressed && change.previousPressed) -> {
                                     val key = active.remove(change.id)
                                     if (key != null) {
                                         if (active.values.none { it.id == key.id }) {
@@ -299,10 +298,11 @@ private fun KeyRow(
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val totalWeight = row.sumOf { it.weight.toDouble() }.toFloat()
         // The 9-letter home row sits indented, like a real typewriter bank.
-        val sidePad = if (row.size == 9) maxWidth / 20 else 0.dp
+        val mw = maxWidth
+        val sidePad = if (row.size == 9) mw / 20 else 0.dp
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = sidePad)) {
             row.forEach { key ->
-                val cellWidth = maxWidth * (key.weight / totalWeight)
+                val cellWidth = mw * (key.weight / totalWeight)
                 Box(
                     modifier = Modifier
                         .weight(key.weight)
