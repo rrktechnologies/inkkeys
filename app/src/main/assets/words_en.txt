@@ -1598,6 +1598,7 @@ Warangal
 Karimnagar
 Nizamabad
 Khammam
+keyboard
 Ramagundam
 Siliguri
 Durgapur
@@ -1998,6 +1999,7 @@ organise
 organize
 overcome
 owe
+android
 pack
 participate
 paste
@@ -2198,6 +2200,7 @@ witness
 worry
 wrap
 wreck
+whatsapp
 wrestle
 yawn
 yell
@@ -2398,6 +2401,7 @@ clue
 coal
 code
 coffee
+website
 coin
 collapse
 collar
@@ -2598,6 +2602,7 @@ expense
 experiment
 expert
 explanation
+password
 explosion
 exposure
 expression
@@ -2798,6 +2803,7 @@ justice
 kangaroo
 keen
 kernel
+emoji
 kettle
 kid
 kidney
@@ -2998,6 +3004,7 @@ philosophy
 physical
 piano
 pie
+swipe
 pill
 pilot
 pioneer
@@ -3198,6 +3205,7 @@ session
 setting
 settlement
 sex
+offline
 shade
 shadow
 shame
@@ -3398,6 +3406,7 @@ via
 victim
 victory
 vinegar
+clipboard
 violence
 violin
 virtual
@@ -3598,6 +3607,7 @@ discrete
 distant
 distinct
 diverse
+screenshot
 dizzy
 domestic
 dominant
@@ -3798,6 +3808,7 @@ international
 intimate
 invalid
 invisible
+login
 involved
 ironic
 irregular

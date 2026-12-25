@@ -288,7 +288,9 @@ class InkKeysService :
                             feedback(Feedback.PICK)
                         },
                         onClipPasteLatest = {
-                            clipHistory.firstOrNull()?.let { item ->
+                            // Pinned clips sort first in the list, so
+                            // "latest" must be by time, not position.
+                            clipHistory.maxByOrNull { it.timeMs }?.let { item ->
                                 commit(item.text)
                                 panel = Panel.NONE
                                 feedback(Feedback.PICK)
@@ -724,6 +726,13 @@ class InkKeysService :
         ic.endBatchEdit()
         if (suffix == " ") lastSpaceMs = System.currentTimeMillis()
         learnWord(fixed, prev)
+        if (suffix.isEmpty()) {
+            // Enter: a newline/editor action follows, so the undo
+            // strip's delete-count would eat the wrong characters.
+            // Correct quietly, no undo arm.
+            clearUndo()
+            return true
+        }
         undoOriginal = word
         undoFixed = fixed
         undoSuffix = suffix

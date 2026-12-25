@@ -18,6 +18,7 @@ object EmojiSearch {
         Entry("😂", "joy laugh tears funny हंसी खुशी"),
         Entry("🤣", "rolling laugh funny हंसी"),
         Entry("😊", "smile blush happy मुस्कान खुशी"),
+        Entry("❤️", "heart love red dil दिल प्यार"),
         Entry("😍", "heart eyes love प्यार दिल"),
         Entry("😘", "kiss love चुम्बन प्यार"),
         Entry("😎", "cool sunglasses"),
@@ -32,7 +33,7 @@ object EmojiSearch {
         Entry("🙏", "pray thanks please namaste धन्यवाद नमस्ते प्रार्थना"),
         Entry("👍", "thumbs up ok good yes अच्छा ठीक"),
         Entry("👏", "clap applause bravo ताली"),
-        Entry("🔥", "fire hot flame आग"),
+        Entry("🔥", "fire hot flame aag आग"),
         Entry("👋", "wave hello hi bye नमस्ते"),
         Entry("🤝", "handshake deal friend दोस्त"),
         Entry("💪", "muscle strong power ताकत"),
@@ -96,7 +97,7 @@ object EmojiSearch {
         Entry("🍟", "fries french food"),
         Entry("☕", "coffee chai tea hot drink चाय कॉफी"),
         Entry("🍵", "tea chai green drink चाय"),
-        Entry("🍲", "food curry pot meal खाना"),
+        Entry("🍲", "food curry pot meal khana खाना"),
         Entry("🎂", "cake birthday sweet केक जन्मदिन"),
         Entry("🍫", "chocolate sweet चॉकलेट मिठाई"),
         Entry("🍬", "candy sweet mithai मिठाई"),
@@ -140,7 +141,6 @@ object EmojiSearch {
         Entry("🔒", "lock secure private ताला"),
         Entry("💰", "money cash rich rupee पैसा रुपया"),
         Entry("🎁", "gift present surprise तोहफा उपहार"),
-        Entry("❤️", "heart love red dil दिल प्यार"),
         Entry("🧡", "orange heart love दिल"),
         Entry("💛", "yellow heart love दिल"),
         Entry("💚", "green heart love दिल"),
@@ -214,13 +214,19 @@ object EmojiSearch {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return emptyList()
         val recentRank = recent.withIndex().associate { (i, e) -> e to i }
+        val tokens = q.split(' ').filter { it.isNotEmpty() }
         return entries.mapNotNull { entry ->
             val words = entry.keywords.lowercase().split(' ')
-            val score = when {
-                words.any { it == q } -> 3
-                words.any { it.startsWith(q) } -> 2
-                entry.keywords.lowercase().contains(q) -> 1
-                else -> return@mapNotNull null
+            // Every query token must match ("red heart" finds ❤️,
+            // whose keywords are "heart love red …").
+            var score = 0
+            for (token in tokens) {
+                score += when {
+                    words.any { it == token } -> 3
+                    words.any { it.startsWith(token) } -> 2
+                    entry.keywords.lowercase().contains(token) -> 1
+                    else -> return@mapNotNull null
+                }
             }
             val bonus = recentRank[entry.emoji]?.let { 0.5 - it * 0.01 } ?: 0.0
             entry.emoji to (score + bonus)

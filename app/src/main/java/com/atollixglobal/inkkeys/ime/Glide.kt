@@ -134,7 +134,9 @@ object Glide {
             return -minOf(d2 / (2 * sigma * sigma), 6.0)
         }
 
-        val stayPenalty = 0.28
+        // 0.40, not 0.28: at 0.28 short words win too often
+        // (welcome -> "we", birthday -> "busy" on synthetic trails).
+        val stayPenalty = 0.40
         val beamWidth = 64
         // Step 0: the first letter must be taken (anchor at start).
         var beam: List<Beam> = root.children.map { (letter, node) ->

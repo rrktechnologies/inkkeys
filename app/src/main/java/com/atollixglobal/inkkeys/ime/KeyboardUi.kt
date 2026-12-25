@@ -230,10 +230,24 @@ fun KeyboardUi(
         if (panel == Panel.NONE) searchQuery = ""
     }
 
-    val rows = if (panel == Panel.NONE || searchActive) {
-        fullRows
-    } else {
-        listOf(fullRows.last())
+    // Search always types on a letter layout: opening emoji/clipboard
+    // search from the symbols or Hindi-shift layer must not leave the
+    // user with only symbols/matra keys for the query.
+    val searchRows = remember(layout, shift, settings.numberRow, emailField, settings.language) {
+        when (layout) {
+            Layout.SYMBOLS -> if (settings.language == Prefs.LANG_HI) {
+                KeyDefs.hindiRows(settings.numberRow)
+            } else {
+                KeyDefs.alphaRows(shift, settings.numberRow, emailField)
+            }
+            Layout.HINDI_SHIFT -> KeyDefs.hindiRows(settings.numberRow)
+            else -> fullRows
+        }
+    }
+    val rows = when {
+        searchActive -> searchRows
+        panel == Panel.NONE -> fullRows
+        else -> listOf(fullRows.last())
     }
     // Panel takes the basket + upper rows' place; the bottom row
     // never moves, so the keyboard height never jumps.
@@ -343,12 +357,25 @@ fun KeyboardUi(
     val searchState by rememberUpdatedState(searchActive)
     val emojiSearchState by rememberUpdatedState(emojiSearch)
     val queryState by rememberUpdatedState(searchQuery)
+    val shiftState by rememberUpdatedState(shift)
     val glideEnabledState by rememberUpdatedState(
         settings.swipeTyping && layout == Layout.ALPHA && panel == Panel.NONE &&
             !secureField && !emailField && !searchActive,
     )
 
     fun findKey(pos: Offset): KeyDef? {
+        // Taps in the basket comb zone (above the top row) or the
+        // bottom spacer are not key taps — nearest-centre matching
+        // would otherwise type the closest letter.
+        val rects = rowsState.flatten().mapNotNull { bounds[it.id] }
+        if (rects.isNotEmpty()) {
+            val slack = with(density) { 4.dp.toPx() }
+            if (pos.y < rects.minOf { it.top } - slack ||
+                pos.y > rects.maxOf { it.bottom } + slack
+            ) {
+                return null
+            }
+        }
         var best: KeyDef? = null
         var bestDist = Float.MAX_VALUE
         for (row in rowsState) for (key in row) {
@@ -451,7 +478,24 @@ fun KeyboardUi(
                 val kbWidthDp = maxWidth.value * widthFraction
                 val pitch = (kbWidthDp - 2 * sidePadDp - 9 * gapDp) / 10f
                 val dBase = (pitch - 6f).coerceIn(24f, 30f)
-                val faceD = (dBase * scale).coerceIn(22f, pitch - 4f)
+                // Narrowest round-key cell across all rows. Hindi and
+                // symbols row 3 pack 9 round keys between shift/back,
+                // so their cells are narrower than the top-row pitch;
+                // without this cap faces overlap at 115% (and the old
+                // coerceIn(22, pitch-4) crashed when pitch < 26, e.g.
+                // one-hand on a small phone or split-screen).
+                val minRoundCell = fullRows.minOf { row ->
+                    val totalWeight = row.sumOf { it.weight.toDouble() }.toFloat()
+                    var available = kbWidthDp - 2 * sidePadDp - gapDp * (row.size - 1)
+                    if (row.size == 9 && row.first().id == "c_a") available -= pitch
+                    row.filter {
+                        it.action == KeyAction.CHAR || it.action == KeyAction.PERIOD ||
+                            it.action == KeyAction.COMMA || it.action == KeyAction.EMOJI ||
+                            it.action == KeyAction.GLOBE
+                    }.minOf { available * it.weight / totalWeight }
+                }
+                val faceD = minOf(dBase * scale, pitch - 4f, minRoundCell - 1f)
+                    .coerceAtLeast(14f)
                 val faceDState by rememberUpdatedState(faceD)
 
                 Box(
@@ -709,13 +753,26 @@ fun KeyboardUi(
                                                     }.also { registerTrackJob(it) }
                                                 }
                                             }
-                                            key.alts.isNotEmpty() &&
+                                            (key.alts.isNotEmpty() &&
                                                 (key.action == KeyAction.CHAR ||
                                                     key.action == KeyAction.PERIOD ||
-                                                    key.action == KeyAction.COMMA) -> {
+                                                    key.action == KeyAction.COMMA)) ||
+                                                (glideEnabledState &&
+                                                    key.action == KeyAction.CHAR &&
+                                                    key.label.length == 1 &&
+                                                    key.label[0].isLetter()) -> {
+                                                // Pending: tap commits on lift,
+                                                // a slide becomes glide. Letters
+                                                // without alts (h, k, d, f…)
+                                                // must pend too, or glide can
+                                                // never start on them.
                                                 t.kind = 1
-                                                holdingId = key.id
-                                                t.job = scope.launch {
+                                                if (key.alts.isNotEmpty()) {
+                                                    holdingId = key.id
+                                                }
+                                                t.job = if (key.alts.isEmpty()) {
+                                                    null
+                                                } else scope.launch {
                                                     delay(280)
                                                     if (tracks[id] === t && t.kind == 1) {
                                                         t.kind = 2
@@ -997,15 +1054,25 @@ fun KeyboardUi(
                                                                             // crossed letters as
                                                                             // typed, no space.
                                                                             callbacksState.onGlideCancel()
-                                                                            val crossedText =
+                                                                            val crossedRaw =
                                                                                 glideCrossed.joinToString("") {
                                                                                     it.label.lowercase()
                                                                                 }
+                                                                            val crossedText = when (shiftState) {
+                                                                                ShiftState.CAPS ->
+                                                                                    crossedRaw.uppercase()
+                                                                                ShiftState.ON ->
+                                                                                    crossedRaw.replaceFirstChar {
+                                                                                        it.uppercaseChar()
+                                                                                    }
+                                                                                ShiftState.OFF -> crossedRaw
+                                                                            }
                                                                             callbacksState.onKey(
                                                                                 t.key.copy(
                                                                                     output = crossedText,
                                                                                 ),
-                                                                                0f, 0f, 0f, 0f,
+                                                                                t.dxFrac, t.dyFrac,
+                                                                                t.normX, t.normY,
                                                                             )
                                                                         }
                                                                         else -> {
@@ -1597,7 +1664,7 @@ private fun MenuSwitch(theme: KbTheme, checked: Boolean, enabled: Boolean = true
             {
                 Text(
                     "✓",
-                    color = if (theme.isDark) Color(0xFF26282B) else theme.control,
+                    color = theme.control,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                 )
@@ -1606,7 +1673,9 @@ private fun MenuSwitch(theme: KbTheme, checked: Boolean, enabled: Boolean = true
             null
         },
         colors = SwitchDefaults.colors(
-            checkedThumbColor = if (theme.isDark) Color(0xFF26282B) else Color.White,
+            // Thumb = plate colour, check = control: visible on the
+            // light Midnight track and on dark light-theme tracks.
+            checkedThumbColor = theme.plateBottom,
             checkedTrackColor = theme.control,
             uncheckedThumbColor = Color.White,
             uncheckedTrackColor = if (theme.isDark) Color(0xFF3A3A3E) else Color(0xFFD8DDE3),

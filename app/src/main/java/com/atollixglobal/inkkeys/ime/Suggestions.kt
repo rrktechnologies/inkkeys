@@ -383,6 +383,18 @@ object Suggestions {
                 else -> false
             }
         }
+        if (lb < la) {
+            // Candidate shorter = a typed letter would be deleted.
+            // Only allow deleting a doubled letter (helllo -> hello):
+            // deleting a first/last letter is how names get eaten
+            // (sonam -> sona, adress -> dress, swin -> win).
+            var i = 0
+            while (i < lb && typed[i] == candidate[i]) i++
+            val deleted = typed[i]
+            val doubled = (i > 0 && typed[i - 1] == deleted) ||
+                (i + 1 < la && typed[i + 1] == deleted)
+            return doubled && editDistanceAtMostOne(typed, candidate)
+        }
         return editDistanceAtMostOne(typed, candidate)
     }
 
@@ -400,16 +412,22 @@ object Suggestions {
         en.alias[needle]?.let { return applyCase(it, word, hindi = false) }
         if (needle.length < 3) return null
         var best: String? = null
-        var bestRank = Int.MAX_VALUE
+        var bestScore = Int.MAX_VALUE
         for (len in needle.length - 1..needle.length + 1) {
             for (candidate in en.byLength[len].orEmpty()) {
                 val lower = candidate.lowercase()
                 if (lower == needle) continue
                 val rank = en.rank[lower] ?: Int.MAX_VALUE
-                if (rank > 6000 || rank >= bestRank) continue
+                if (rank > 6000) continue
+                // A shorter candidate means deleting a typed letter.
+                // Penalise it 4x: plain rank turned adress into
+                // "dress" (not address), swin into "win" (not swim)
+                // and the name sonam into "sona".
+                val score = if (lower.length < needle.length) rank * 4 else rank
+                if (score >= bestScore) continue
                 if (isAutocorrectEdit(needle, lower)) {
                     best = candidate
-                    bestRank = rank
+                    bestScore = score
                 }
             }
         }

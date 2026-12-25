@@ -223,7 +223,7 @@ private fun InkKeysApp(askMicOnStart: Boolean) {
                 }
                 Spacer(Modifier.height(24.dp))
                 Text(
-                    "InkKeys v5.0.0 · Atollix Global",
+                    "InkKeys v5.0.1 · Atollix Global",
                     color = Ink.Faint,
                     fontSize = 13.sp,
                     modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -632,7 +632,7 @@ private fun StepRow(number: Int, done: Boolean, title: String, detail: String) {
         ) {
             Text(
                 if (done) "✓" else number.toString(),
-                color = Color.White,
+                color = if (done) Color.White else Ink.Bg,
                 fontWeight = FontWeight.Black,
                 fontSize = 15.sp,
             )
@@ -729,7 +729,7 @@ private fun ThemesTab(selectedId: String, onSelect: (String) -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 if (selected) {
-                    Text("✓", color = Color.White, fontWeight = FontWeight.Black, fontSize = 13.sp)
+                    Text("✓", color = Ink.Bg, fontWeight = FontWeight.Black, fontSize = 13.sp)
                 }
             }
         }
@@ -1128,7 +1128,9 @@ private fun ToggleRow(title: String, detail: String, checked: Boolean, onChange:
                 null
             },
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
+                // Thumb = plate colour so the control check shows
+                // on Midnight's light track too.
+                checkedThumbColor = Ink.Bg,
                 checkedTrackColor = Ink.Control,
                 uncheckedThumbColor = Color.White,
                 uncheckedTrackColor = Ink.SwitchOff,

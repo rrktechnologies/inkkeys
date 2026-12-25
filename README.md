@@ -5,7 +5,7 @@ metal lever rods that gather into a basket comb at the top, one red
 backspace, a real clack on every press, a bell at the end of the
 line — in WhatsApp, notes, everywhere. English and Hindi.
 
-By **Atollix Global**. Version 5.0.0.
+By **Atollix Global**. Version 5.0.1.
 
 ## Features
 
@@ -30,7 +30,7 @@ By **Atollix Global**. Version 5.0.0.
   with an undo strip and one-backspace undo. Names, ALL-CAPS,
   learned words and password/email fields are never corrected
 - **Suggestions that know words** — offline dictionary in the APK:
-  12,000+ English words and 5,000+ Hindi words, frequency
+  12,300+ English words and 5,000+ Hindi words, frequency
   ordered, next-word prediction (empty field: I'm · I · The /
   मैं · आप · यह), raw typed word always visible in the strip,
   emoji in the third slot, and on-device learning (personal
