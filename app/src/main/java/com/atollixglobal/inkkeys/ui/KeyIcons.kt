@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.dp
 
 /** Hand-drawn line icons — no icon font, no extra dependency. */
 
@@ -29,7 +30,7 @@ fun ShiftIcon(color: Color, modifier: Modifier = Modifier) {
             lineTo(w * 0.14f, h * 0.48f)
             close()
         }
-        drawPath(path, color, style = Stroke(width = w * 0.085f, join = StrokeJoin.Round))
+        drawPath(path, color, style = Stroke(width = 1.8.dp.toPx(), join = StrokeJoin.Round))
     }
 }
 
@@ -38,7 +39,7 @@ fun BackspaceIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val stroke = w * 0.085f
+        val stroke = 1.8.dp.toPx()
         val body = Path().apply {
             moveTo(w * 0.34f, h * 0.18f)
             lineTo(w * 0.9f, h * 0.18f)
@@ -58,7 +59,7 @@ fun EnterIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val stroke = w * 0.085f
+        val stroke = 1.8.dp.toPx()
         val path = Path().apply {
             moveTo(w * 0.85f, h * 0.15f)
             lineTo(w * 0.85f, h * 0.55f)
@@ -75,7 +76,7 @@ fun MicIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val stroke = w * 0.085f
+        val stroke = 1.8.dp.toPx()
         drawRoundRect(
             color = color,
             topLeft = Offset(w * 0.36f, h * 0.08f),
@@ -101,7 +102,7 @@ fun HomeIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val stroke = w * 0.085f
+        val stroke = 1.8.dp.toPx()
         val roof = Path().apply {
             moveTo(w * 0.12f, h * 0.48f)
             lineTo(w * 0.5f, h * 0.14f)
@@ -123,7 +124,7 @@ fun ThemesIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val stroke = w * 0.085f
+        val stroke = 1.8.dp.toPx()
         drawCircle(color, radius = w * 0.36f, center = Offset(w / 2, h / 2), style = Stroke(width = stroke))
         drawArc(
             color = color,
@@ -141,7 +142,7 @@ fun SettingsIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val stroke = w * 0.085f
+        val stroke = 1.8.dp.toPx()
         val center = Offset(w / 2, h / 2)
         drawCircle(color, radius = w * 0.16f, center = center, style = Stroke(width = stroke))
         for (i in 0 until 8) {
@@ -164,7 +165,7 @@ fun PrivacyIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val stroke = w * 0.085f
+        val stroke = 1.8.dp.toPx()
         val shield = Path().apply {
             moveTo(w * 0.5f, h * 0.1f)
             lineTo(w * 0.82f, h * 0.22f)
@@ -189,7 +190,7 @@ fun ClipboardIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val stroke = w * 0.085f
+        val stroke = 1.8.dp.toPx()
         drawRoundRect(
             color = color,
             topLeft = Offset(w * 0.2f, h * 0.14f),
@@ -214,7 +215,7 @@ fun SmileIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val stroke = w * 0.085f
+        val stroke = 1.8.dp.toPx()
         drawCircle(color, radius = w * 0.38f, center = Offset(w / 2, h / 2), style = Stroke(width = stroke))
         drawCircle(color, radius = w * 0.045f, center = Offset(w * 0.36f, h * 0.42f))
         drawCircle(color, radius = w * 0.045f, center = Offset(w * 0.64f, h * 0.42f))
@@ -235,7 +236,7 @@ fun CursorLeftIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val stroke = w * 0.085f
+        val stroke = 1.8.dp.toPx()
         val path = Path().apply {
             moveTo(w * 0.64f, h * 0.2f)
             lineTo(w * 0.36f, h * 0.5f)
@@ -250,7 +251,7 @@ fun CursorRightIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val stroke = w * 0.085f
+        val stroke = 1.8.dp.toPx()
         val path = Path().apply {
             moveTo(w * 0.36f, h * 0.2f)
             lineTo(w * 0.64f, h * 0.5f)
@@ -265,7 +266,7 @@ fun ResizeIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val stroke = w * 0.085f
+        val stroke = 1.8.dp.toPx()
         drawLine(color, Offset(w * 0.5f, h * 0.14f), Offset(w * 0.5f, h * 0.86f), stroke, StrokeCap.Round)
         val up = Path().apply {
             moveTo(w * 0.3f, h * 0.32f)
@@ -282,38 +283,85 @@ fun ResizeIcon(color: Color, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * The ghost: privacy / incognito. Round head, wavy hem, two eyes.
- * [filled] when incognito is on (or in a password field).
- */
+/** Globe: language switch key (bottom row). Own line icon. */
 @Composable
-fun GhostIcon(color: Color, filled: Boolean, eyeColor: Color = Color.White, modifier: Modifier = Modifier) {
+fun GlobeIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val stroke = w * 0.085f
-        val body = Path().apply {
-            moveTo(w * 0.22f, h * 0.88f)
-            lineTo(w * 0.22f, h * 0.44f)
-            cubicTo(w * 0.22f, h * 0.2f, w * 0.36f, h * 0.1f, w * 0.5f, h * 0.1f)
-            cubicTo(w * 0.64f, h * 0.1f, w * 0.78f, h * 0.2f, w * 0.78f, h * 0.44f)
-            lineTo(w * 0.78f, h * 0.88f)
-            // Wavy hem: three soft points.
-            lineTo(w * 0.66f, h * 0.78f)
-            lineTo(w * 0.56f, h * 0.88f)
-            lineTo(w * 0.45f, h * 0.78f)
-            lineTo(w * 0.34f, h * 0.88f)
+        val stroke = 1.8.dp.toPx()
+        val r = w * 0.38f
+        val centre = Offset(w / 2, h / 2)
+        drawCircle(color, radius = r, center = centre, style = Stroke(width = stroke))
+        // Vertical ellipse (meridian).
+        drawOval(
+            color = color,
+            topLeft = Offset(centre.x - w * 0.18f, centre.y - r),
+            size = Size(w * 0.36f, r * 2),
+            style = Stroke(width = stroke),
+        )
+        // Equator + two latitude lines.
+        drawLine(color, Offset(centre.x - r, centre.y), Offset(centre.x + r, centre.y), stroke, StrokeCap.Round)
+        val lat = h * 0.22f
+        val latHalf = r * 0.82f
+        drawLine(color, Offset(centre.x - latHalf, centre.y - lat), Offset(centre.x + latHalf, centre.y - lat), stroke, StrokeCap.Round)
+        drawLine(color, Offset(centre.x - latHalf, centre.y + lat), Offset(centre.x + latHalf, centre.y + lat), stroke, StrokeCap.Round)
+    }
+}
+
+/** Menu: three plain lines (top strip, opens the menu panel). */
+@Composable
+fun MenuIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.8.dp.toPx()
+        for (i in 0..2) {
+            val y = h * (0.28f + i * 0.22f)
+            drawLine(color, Offset(w * 0.18f, y), Offset(w * 0.82f, y), stroke, StrokeCap.Round)
+        }
+    }
+}
+
+/** Magnifier for emoji / clipboard search. */
+@Composable
+fun SearchIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.8.dp.toPx()
+        drawCircle(
+            color = color,
+            radius = w * 0.30f,
+            center = Offset(w * 0.42f, h * 0.42f),
+            style = Stroke(width = stroke),
+        )
+        drawLine(
+            color,
+            Offset(w * 0.64f, h * 0.64f),
+            Offset(w * 0.86f, h * 0.86f),
+            stroke,
+            StrokeCap.Round,
+        )
+    }
+}
+
+/** Shield: incognito (menu panel + strip label). */
+@Composable
+fun ShieldIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.8.dp.toPx()
+        val shield = Path().apply {
+            moveTo(w * 0.5f, h * 0.1f)
+            lineTo(w * 0.82f, h * 0.22f)
+            lineTo(w * 0.82f, h * 0.5f)
+            cubicTo(w * 0.82f, h * 0.74f, w * 0.68f, h * 0.86f, w * 0.5f, h * 0.92f)
+            cubicTo(w * 0.32f, h * 0.86f, w * 0.18f, h * 0.74f, w * 0.18f, h * 0.5f)
+            lineTo(w * 0.18f, h * 0.22f)
             close()
         }
-        if (filled) {
-            drawPath(body, color)
-            // Eyes in the plate colour read as holes in the ghost.
-            drawCircle(eyeColor, radius = w * 0.045f, center = Offset(w * 0.4f, h * 0.42f))
-            drawCircle(eyeColor, radius = w * 0.045f, center = Offset(w * 0.6f, h * 0.42f))
-        } else {
-            drawPath(body, color, style = Stroke(width = stroke, join = StrokeJoin.Round))
-            drawCircle(color, radius = w * 0.045f, center = Offset(w * 0.4f, h * 0.42f))
-            drawCircle(color, radius = w * 0.045f, center = Offset(w * 0.6f, h * 0.42f))
-        }
+        drawPath(shield, color, style = Stroke(width = stroke, join = StrokeJoin.Round))
     }
 }

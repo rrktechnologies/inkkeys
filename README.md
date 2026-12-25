@@ -5,63 +5,69 @@ metal lever rods that gather into a basket comb at the top, one red
 backspace, a real clack on every press, a bell at the end of the
 line — in WhatsApp, notes, everywhere. English and Hindi.
 
-By **Atollix Global**. Version 4.0.0.
+By **Atollix Global**. Version 5.0.0.
 
 ## Features
 
-- **Lever keys** — 29dp round faces with a thin 1.8dp metal ring on
-  a plain plate, air between the keys, every key on its own lever
-  rod with a basket loop and type slug up top; press a key and the
-  rod bends, the slug jumps, neighbours tremble; the long space
-  pill (no text) and 123/enter sit on spring coils; committed
-  stroke on every press (plunge → dwell → spring return), preview
-  bubble on top
-- **One red key** — backspace is red on every theme; red appears
-  nowhere else except tiny accents (caps dot, voice-wave centre,
-  selected states)
-- **Heavy original sound** — five synthesized 3-layer clacks
-  (strike + platen thock + mechanism tail, ~220 ms, never the same
-  variant twice in a row), deep space thock, key-release tick,
-  margin bell; first tap never silent
-- **English + full Hindi (Devanagari)** — every akshar and matra:
-  the shift layer carries श ष स ह, क्ष त्र ज्ञ, vowels and
-  ु ू ृ े ै ो ौ ं ः ँ ् ़; grapheme-safe backspace; Hindi bottom
-  row keeps its matra keys and gets its own emoji key
-- **Plain top strip** — language switch, three plain suggestion
-  slots (no pills), mic, clipboard and a ghost; emoji lives on the
-  bottom row, comma on the period key's long-press
-- **Ghost menu** — tap the ghost for incognito (suggestions,
-  clipboard and learning off, session only), keyboard size,
-  cursor buttons, number row, theme cycle and settings
+- **Lever keys, one size** — every round key has the same face
+  diameter (27dp on a 360dp phone, 30dp on 390dp), thin solid
+  metal ring on a white plate, air between the keys. Every key
+  stands on ONE clean 2.2dp lever rod running to its slot in the
+  basket comb (slots evenly spaced, loops in one row); press a
+  key and the rod bends, the slug jumps, neighbours tremble; the
+  long space pill (no text) and 123/enter sit on spring coils;
+  committed stroke on every press, preview bubble on top
+- **One red key** — backspace is red on every theme. Red appears
+  nowhere else except the caps-lock dot and the voice recording
+  dot; toggles, sliders, nav and selected states use a calm
+  control colour
+- **Glide typing** — swipe over letters to type a word, with a
+  tapered trail, live preview and alternatives in the strip.
+  Offline decoder written for InkKeys (64-point trail resample,
+  Gaussian key scoring, trie beam search, letter-crossing
+  fallback). English layout; Hindi glide is not in yet
+- **Auto-correct** — teh → the, dont → don't, im → I'm on space,
+  with an undo strip and one-backspace undo. Names, ALL-CAPS,
+  learned words and password/email fields are never corrected
 - **Suggestions that know words** — offline dictionary in the APK:
-  12,000+ English words (contractions, Hinglish, India place and
-  people names) and 5,000+ Hindi words, frequency ordered, with
-  next-word prediction (empty field: I'm · I · The / मैं · आप ·
-  यह), typo fixes (teh → the), case matching (Hel → Hello,
-  HEL → HELLO), emoji in the third slot for the exact word, and
-  on-device learning: words you finish are remembered on the
-  phone only so your names rank first (clear anytime in
-  Settings → Privacy)
-- **Keyboard size 80–118%**, one-hand mode (left/right), optional
-  number row — rods stay aligned to key centres at every size
+  12,000+ English words and 5,000+ Hindi words, frequency
+  ordered, next-word prediction (empty field: I'm · I · The /
+  मैं · आप · यह), raw typed word always visible in the strip,
+  emoji in the third slot, and on-device learning (personal
+  dictionary you can inspect and delete in Settings → Privacy)
+- **English + full Hindi (Devanagari)** — every akshar and matra,
+  grapheme-safe backspace. Switch language with the globe key
+  (long-press for a list) or by long-pressing the space bar
+- **Plain top strip** — menu, three plain suggestion slots, mic
+  in a soft circle, clipboard. No pills, no clutter
+- **Menu panel** — incognito (suggestions, clipboard and
+  learning off, session only; auto-on when an app asks for no
+  personalised learning), keyboard size, auto-correct and swipe
+  toggles, cursor buttons, edit actions (select all / copy /
+  cut / paste / undo), number row, theme cycle, settings
+- **Emoji search** — 195 emoji with English keywords, common
+  ones with Hindi keywords too (heart / dil / दिल all find ❤️),
+  plus Recent + 7 categories. Search typing stays in the panel
+- **Clipboard history with pin + search** — last 12 copies,
+  pinned clips survive clear, search inside the panel,
+  on-device only; off in password fields and incognito
+- **Keyboard size 85–115%**, one-hand mode (left/right, flip
+  arrow on the keyboard), optional number row
 - **Vibration levels** — Off / Light / Medium / Strong, as a
-  two-part strike-and-settle waveform (a machine "thak", not a
-  phone buzz)
-- **Clipboard history** — last 12 copies, paste/delete, on-device
-  only; off in password fields and incognito
-- **Emoji panel** — Recent + 7 categories, plain plate style
-- **Long-press symbols** — slide-select popup (à á â, क़ क्ष ज्ञ,
-  digits, and , ? ! ; ' on the period key)
-- **Space-swipe cursor**, double-space period, auto-capital with
-  a dark armed shift key; letters show lowercase until shift
+  two-part strike-and-settle waveform
+- **Heavy original sound** — five synthesized clacks, deep space
+  thock, key-release tick, margin bell; first tap never silent
+- **Long-press symbols** — slide-select popup; backspace
+  swipe-left deletes the whole word
+- **Space-swipe cursor**, double-space period, auto-capital
 - **Tap Map + next-letter hitbox** — learns where your thumbs
-  really land, and likely next letters get a bigger invisible
-  target, so borderline taps pick the letter you meant; dots on a
-  key-grid in Settings, all on-device
-- **Voice typing, possessed mode** — tap the mic and speak: words
-  type live as you talk, their keys leap (Hindi and digits too),
-  the wave breathes with your voice, bell at the end (uses your
-  phone's speech service; Hindi voice in Hindi mode)
+  really land (finger taps only, voice is not counted), dots on
+  a key-grid in Settings, all on-device
+- **Voice typing, possessed mode** — tap the mic and speak:
+  words type live, ONE key at a time lifts at most 4dp (keys
+  never scatter), wavy line breathes with your voice, bell at
+  the end (uses your phone's speech service; Hindi voice in
+  Hindi mode)
 - **4 themes** — Porcelain (white plate), Midnight Black, Sage,
   Rosewood; the settings app follows the theme you pick
 
@@ -73,13 +79,13 @@ nothing can leave:
 - **No internet permission.** Android itself blocks any network
   access.
 - No account, no ads, no analytics.
-- Clipboard history (last 12), Tap Map, recent emoji and learned
+- Clipboard history (last 12, plus pinned), Tap Map, recent emoji and learned
   words live only in this app's storage on your phone — never
   synced, never sent. Sensitive clips flagged by password
   managers are never stored.
 - In password fields, sound, suggestions, clipboard, learning and
   voice turn off automatically, and taps are not recorded.
-  Incognito (ghost) does the same on demand.
+  Incognito (menu panel) does the same on demand.
 - Microphone is requested only when you use voice typing.
 - Only two permissions: `VIBRATE` and `RECORD_AUDIO` (voice only).
 
@@ -101,3 +107,11 @@ is never committed.
 
 All rights reserved © Atollix Global. Sounds and artwork are
 original.
+
+InkKeys is an original keyboard by Atollix Global. Its design was
+informed by studying open-source keyboards: TypewriterIME,
+Typewriter and Runeboard (MIT License), FlorisBoard and
+AnySoftKeyboard (Apache License 2.0). No code, artwork or sounds
+from those projects are included. HeliBoard and OpenBoard
+(GPL-3.0) were studied for feature ideas only; no GPL code is
+used.

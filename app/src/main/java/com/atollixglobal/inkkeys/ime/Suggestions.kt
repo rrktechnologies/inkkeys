@@ -22,7 +22,17 @@ import android.content.Context
  */
 object Suggestions {
 
-    data class Item(val text: String, val isEmoji: Boolean = false)
+    /**
+     * One strip slot. [isRaw] = the word exactly as typed (left slot
+     * while a correction is offered); [isCorrection] = space will
+     * apply this word (centre slot, underlined in the UI).
+     */
+    data class Item(
+        val text: String,
+        val isEmoji: Boolean = false,
+        val isRaw: Boolean = false,
+        val isCorrection: Boolean = false,
+    )
 
     val startersEn = listOf("I'm", "I", "The")
     val startersHi = listOf("मैं", "आप", "यह")
@@ -36,6 +46,8 @@ object Suggestions {
         val exact: Map<String, String>,
         val alias: Map<String, String>,
         val bigrams: Map<String, List<String>>,
+        val rank: Map<String, Int>,
+        val byLength: Map<Int, List<String>>,
     )
 
     private var en: Dict = fallbackDict(
@@ -110,7 +122,11 @@ object Suggestions {
         val byTwo = HashMap<String, MutableList<String>>()
         val exact = HashMap<String, String>()
         val alias = HashMap<String, String>()
-        for (word in words) {
+        val rank = HashMap<String, Int>()
+        val byLength = HashMap<Int, MutableList<String>>()
+        for ((index, word) in words.withIndex()) {
+            rank.putIfAbsent(word.lowercase(), index)
+            byLength.getOrPut(word.length) { mutableListOf() }.add(word)
             val lower = word.lowercase()
             byFirst.getOrPut(lower.take(1)) { mutableListOf() }.add(word)
             if (lower.length >= 2) {
@@ -122,7 +138,7 @@ object Suggestions {
                 alias.putIfAbsent(lower.replace("'", ""), word)
             }
         }
-        return Dict(words, byFirst, byTwo, exact, alias, bigrams)
+        return Dict(words, byFirst, byTwo, exact, alias, bigrams, rank, byLength)
     }
 
     // ---- learned words (on-device personal dictionary) ----------------------
@@ -142,6 +158,22 @@ object Suggestions {
         userWordsHi = wordsHi
         userBigramsEn = bigramsEn
         userBigramsHi = bigramsHi
+    }
+
+    /** English dictionary in frequency order (glide decoder input). */
+    fun englishWords(): List<String> = en.words
+
+    fun learnedEnglish(): Map<String, Int> = userWordsEn
+
+    fun userWordCount(word: String, hindi: Boolean): Int {
+        val map = if (hindi) userWordsHi else userWordsEn
+        return map.entries.firstOrNull { it.key.equals(word, ignoreCase = !hindi) }?.value ?: 0
+    }
+
+    fun isKnownWord(word: String, hindi: Boolean): Boolean {
+        val dict = if (hindi) hi else en
+        val needle = if (hindi) word else word.lowercase()
+        return dict.exact.containsKey(needle) || userWordCount(word, hindi) >= 1
     }
 
     // ---- emoji words ---------------------------------------------------------
@@ -305,6 +337,121 @@ object Suggestions {
             }
         }
         return out.take(3)
+    }
+
+    // ---- autocorrect (v5) ----------------------------------------------------
+    // Gate (pattern studied in Runeboard/Habib, MIT — our own code):
+    // few corrections, but trustworthy ones. A correction must be a
+    // contraction alias (dont -> don't, im -> I'm) or one edit away
+    // (insert / delete / transpose / neighbouring-key substitution)
+    // from a reasonably common word (rank <= 6000). Substitution by
+    // a far-away key never autocorrects, so a name like "gonda"
+    // (d is not next to n) is left alone.
+
+    private val qwertyRows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
+
+    private fun keysAdjacent(a: Char, b: Char): Boolean {
+        if (a == b) return true
+        fun pos(c: Char): Pair<Int, Int>? {
+            qwertyRows.forEachIndexed { row, letters ->
+                val col = letters.indexOf(c)
+                if (col >= 0) return row to col
+            }
+            return null
+        }
+        val pa = pos(a) ?: return false
+        val pb = pos(b) ?: return false
+        return kotlin.math.abs(pa.first - pb.first) <= 1 &&
+            kotlin.math.abs(pa.second - pb.second) <= 1
+    }
+
+    /** One-edit test where a substitution must hit a neighbouring key. */
+    private fun isAutocorrectEdit(typed: String, candidate: String): Boolean {
+        if (typed == candidate) return false
+        val la = typed.length
+        val lb = candidate.length
+        if (kotlin.math.abs(la - lb) > 1) return false
+        if (la == lb) {
+            val diffs = (0 until la).filter { typed[it] != candidate[it] }
+            return when (diffs.size) {
+                1 -> keysAdjacent(typed[diffs[0]], candidate[diffs[0]])
+                2 -> {
+                    val i = diffs[0]
+                    val j = diffs[1]
+                    j == i + 1 && typed[i] == candidate[j] && typed[j] == candidate[i]
+                }
+                else -> false
+            }
+        }
+        return editDistanceAtMostOne(typed, candidate)
+    }
+
+    /**
+     * The word space would turn [word] into, or null. Caller (the
+     * service) applies the context gates: no Hindi, no secure/email
+     * field, no incognito, no ALL-CAPS, no mid-sentence capital, no
+     * apostrophe, learned words (count >= 2) never corrected.
+     */
+    fun correctionFor(word: String): String? {
+        val needle = word.lowercase()
+        if (needle.contains('\'')) return null
+        if (en.exact.containsKey(needle)) return null
+        // Contraction alias first: dont -> don't, im -> I'm.
+        en.alias[needle]?.let { return applyCase(it, word, hindi = false) }
+        if (needle.length < 3) return null
+        var best: String? = null
+        var bestRank = Int.MAX_VALUE
+        for (len in needle.length - 1..needle.length + 1) {
+            for (candidate in en.byLength[len].orEmpty()) {
+                val lower = candidate.lowercase()
+                if (lower == needle) continue
+                val rank = en.rank[lower] ?: Int.MAX_VALUE
+                if (rank > 6000 || rank >= bestRank) continue
+                if (isAutocorrectEdit(needle, lower)) {
+                    best = candidate
+                    bestRank = rank
+                }
+            }
+        }
+        return best?.let { applyCase(it, word, hindi = false) }
+    }
+
+    /**
+     * Strip slots while typing (v5): [typed] [best] [second].
+     * When autocorrect will fire on space, the centre slot is the
+     * correction (underlined) and the left slot is the raw typed
+     * word — tapping it keeps the word exactly as typed.
+     */
+    fun strip(word: String, hindi: Boolean, autocorrect: Boolean): List<Item> {
+        if (word.isEmpty()) return nextWord(null, hindi, sentenceStart = true)
+        val correction = if (autocorrect && !hindi) correctionFor(word) else null
+        val base = suggest(word, hindi)
+        if (correction != null) {
+            val others = base.filter {
+                !it.text.equals(correction, ignoreCase = true) &&
+                    !it.text.equals(word, ignoreCase = true) &&
+                    it.text.isNotEmpty()
+            }
+            val out = mutableListOf(
+                Item(word, isRaw = true),
+                Item(correction, isCorrection = true),
+            )
+            others.firstOrNull()?.let { out += it }
+            return out.take(3)
+        }
+        val exact = isKnownWord(word, hindi)
+        if (!exact && base.isNotEmpty()) {
+            // Not a known word yet: raw typed word on the left,
+            // completions after it. Emoji keeps the third slot.
+            val words = base.filter { !it.isEmoji && it.text.isNotEmpty() }
+            val emoji = base.firstOrNull { it.isEmoji }
+            val out = mutableListOf(Item(word, isRaw = true))
+            words.take(2).forEach { out += it }
+            if (emoji != null && out.size < 3) out += emoji
+            else if (emoji != null && out.size == 3 && words.size <= 1) out[2] = emoji
+            return out.take(3)
+        }
+        return base
     }
 
     /**

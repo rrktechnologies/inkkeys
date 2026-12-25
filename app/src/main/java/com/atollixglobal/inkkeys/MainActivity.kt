@@ -151,7 +151,7 @@ private fun InkKeysApp(askMicOnStart: Boolean) {
     MaterialTheme(
         colorScheme = if (theme.isDark) {
             darkColorScheme(
-                primary = theme.accent,
+                primary = theme.control,
                 background = theme.plateBottom,
                 surface = theme.panelBg,
                 onBackground = theme.keyText,
@@ -159,7 +159,7 @@ private fun InkKeysApp(askMicOnStart: Boolean) {
             )
         } else {
             lightColorScheme(
-                primary = theme.accent,
+                primary = theme.control,
                 background = theme.plateBottom,
                 surface = theme.panelBg,
                 onBackground = theme.keyText,
@@ -176,7 +176,7 @@ private fun InkKeysApp(askMicOnStart: Boolean) {
                             selected = tab == t,
                             onClick = { tab = t },
                             icon = {
-                                val color = if (tab == t) Ink.Accent else Ink.Faint
+                                val color = if (tab == t) Ink.Control else Ink.Faint
                                 when (t) {
                                     Tab.HOME -> HomeIcon(color, Modifier.size(23.dp))
                                     Tab.THEMES -> ThemesIcon(color, Modifier.size(23.dp))
@@ -188,8 +188,8 @@ private fun InkKeysApp(askMicOnStart: Boolean) {
                                 Text(t.label, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Ink.Accent,
-                                selectedTextColor = Ink.Accent,
+                                selectedIconColor = Ink.Control,
+                                selectedTextColor = Ink.Control,
                                 unselectedIconColor = Ink.Faint,
                                 unselectedTextColor = Ink.Faint,
                                 indicatorColor = Ink.SegTrack,
@@ -223,7 +223,7 @@ private fun InkKeysApp(askMicOnStart: Boolean) {
                 }
                 Spacer(Modifier.height(24.dp))
                 Text(
-                    "InkKeys v4.0.0 · Atollix Global",
+                    "InkKeys v5.0.0 · Atollix Global",
                     color = Ink.Faint,
                     fontSize = 13.sp,
                     modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -276,7 +276,7 @@ private fun LogoKey(sizeDp: Int = 84, letter: String = "I", theme: KbTheme = The
             )
             // Thin ring disc.
             drawCircle(
-                brush = Brush.sweepGradient(theme.ringStops),
+                color = theme.ring,
                 radius = discR,
                 center = Offset(cx, discCy),
             )
@@ -482,11 +482,11 @@ private fun HomeTab(refreshTick: Int, theme: KbTheme, onThemes: () -> Unit) {
 
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         FeatureCard("English + Hindi", "Full Devanagari layout — every akshar and matra.", Modifier.weight(1f))
-        FeatureCard("Typewriter sound", "Clack, space thock and margin bell.", Modifier.weight(1f))
+        FeatureCard("Auto-correct", "teh becomes the on space. Undo in one tap.", Modifier.weight(1f))
     }
     Spacer(Modifier.height(10.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        FeatureCard("Voice typing", "Speak — keys wave and type by themselves.", Modifier.weight(1f))
+        FeatureCard("Swipe + voice", "Glide over letters, or speak — keys type by themselves.", Modifier.weight(1f))
         FeatureCard("Private by design", "No internet. Nothing you type leaves the phone.", Modifier.weight(1f))
     }
     Spacer(Modifier.height(16.dp))
@@ -627,7 +627,7 @@ private fun StepRow(number: Int, done: Boolean, title: String, detail: String) {
             modifier = Modifier
                 .size(30.dp)
                 .clip(CircleShape)
-                .background(if (done) Ink.Green else Ink.Accent),
+                .background(if (done) Ink.Green else Ink.Control),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -676,7 +676,7 @@ private fun ThemesTab(selectedId: String, onSelect: (String) -> Unit) {
                 .background(Ink.Surface)
                 .border(
                     width = 2.dp,
-                    color = if (selected) Ink.Accent else Ink.Border,
+                    color = if (selected) Ink.Control else Ink.Border,
                     shape = RoundedCornerShape(16.dp),
                 )
                 .clickable { onSelect(theme.id) }
@@ -690,7 +690,7 @@ private fun ThemesTab(selectedId: String, onSelect: (String) -> Unit) {
                         modifier = Modifier
                             .size(29.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFFB9B9B9)),
+                            .background(theme.ring),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
@@ -720,10 +720,10 @@ private fun ThemesTab(selectedId: String, onSelect: (String) -> Unit) {
                 modifier = Modifier
                     .size(25.dp)
                     .clip(CircleShape)
-                    .background(if (selected) Ink.Accent else Color.Transparent)
+                    .background(if (selected) Ink.Control else Color.Transparent)
                     .border(
                         2.dp,
-                        if (selected) Ink.Accent else Ink.CheckRing,
+                        if (selected) Ink.Control else Ink.CheckRing,
                         CircleShape,
                     ),
                 contentAlignment = Alignment.Center,
@@ -762,7 +762,7 @@ private fun ThemesTab(selectedId: String, onSelect: (String) -> Unit) {
                         .width(84.dp)
                         .height(30.dp)
                         .clip(RoundedCornerShape(15.dp))
-                        .background(Brush.sweepGradient(theme.ringStops)),
+                        .background(theme.ring),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
@@ -813,7 +813,7 @@ private fun SettingsTab(
     Sub("Every switch works right now — change it, then type to feel it.")
     Spacer(Modifier.height(14.dp))
     CardBox {
-        // Keyboard size 80–118%
+        // Keyboard size 85–115%
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Keyboard size", color = Ink.Text, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
@@ -821,7 +821,7 @@ private fun SettingsTab(
             }
             Text(
                 "${settings.heightPercent}%",
-                color = Ink.Accent,
+                color = Ink.Control,
                 fontWeight = FontWeight.Bold,
                 fontSize = 15.sp,
             )
@@ -829,13 +829,13 @@ private fun SettingsTab(
         Slider(
             value = settings.heightPercent.toFloat(),
             onValueChange = {
-                onUpdate(Prefs.KEY_HEIGHT, it.roundToInt().coerceIn(80, 118))
+                onUpdate(Prefs.KEY_HEIGHT, it.roundToInt().coerceIn(85, 115))
             },
-            valueRange = 80f..118f,
-            steps = 37,
+            valueRange = 85f..115f,
+            steps = 0,
             colors = SliderDefaults.colors(
-                thumbColor = Ink.Accent,
-                activeTrackColor = Ink.Accent,
+                thumbColor = Color.White,
+                activeTrackColor = Ink.Control,
                 inactiveTrackColor = Ink.SwitchOff,
             ),
         )
@@ -864,6 +864,14 @@ private fun SettingsTab(
             "Suggestions", "Word and emoji suggestions above the keys.",
             settings.suggestions,
         ) { onUpdate(Prefs.KEY_SUGGESTIONS, it) }
+        ToggleRow(
+            "Auto-correct", "Fix typos when you press space — teh becomes the.",
+            settings.autocorrect,
+        ) { onUpdate(Prefs.KEY_AUTOCORRECT, it) }
+        ToggleRow(
+            "Swipe typing", "Glide over letters to type a word.",
+            settings.swipeTyping,
+        ) { onUpdate(Prefs.KEY_SWIPE, it) }
         ToggleRow(
             "Auto-capital", "A capital letter after a full stop, by itself.",
             settings.autoCap,
@@ -896,7 +904,7 @@ private fun SettingsTab(
         ) { onUpdate(Prefs.KEY_TAPMAP, it) }
         SettingDivider()
         Text("Language", color = Ink.Text, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
-        Text("English ⇄ Hindi Devanagari layout.", color = Ink.Muted2, fontSize = 12.sp)
+        Text("English / Hindi Devanagari layout. Globe key or space long-press switches.", color = Ink.Muted2, fontSize = 12.sp)
         Spacer(Modifier.height(8.dp))
         Segmented(
             options = listOf("English", "हिंदी"),
@@ -910,7 +918,27 @@ private fun SettingsTab(
         Title("Tap Map")
         Sub("Every dot is one of your real taps on the keyboard. InkKeys uses them to pick the letter you meant on borderline taps.")
         Spacer(Modifier.height(12.dp))
-        val dots = remember(refreshTick) { Prefs.tapDots(context) }
+        var dots by remember { mutableStateOf(Prefs.tapDots(context)) }
+        var totalLearned by remember {
+            mutableIntStateOf(Prefs.tapBias(context).values.sumOf { it.count })
+        }
+        // Live refresh: typing on the keyboard updates this screen
+        // without an app restart (v5 Tap Map fix).
+        DisposableEffect(context, refreshTick) {
+            dots = Prefs.tapDots(context)
+            totalLearned = Prefs.tapBias(context).values.sumOf { it.count }
+            val listener =
+                android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                    if (key == Prefs.KEY_TAP_DOTS || key == Prefs.KEY_TAP_BIAS || key == null) {
+                        dots = Prefs.tapDots(context)
+                        totalLearned = Prefs.tapBias(context).values.sumOf { it.count }
+                    }
+                }
+            Prefs.prefs(context).registerOnSharedPreferenceChangeListener(listener)
+            onDispose {
+                Prefs.prefs(context).unregisterOnSharedPreferenceChangeListener(listener)
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -968,7 +996,16 @@ private fun SettingsTab(
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text("${dots.size} taps remembered (last 80 kept)", color = Ink.Muted, fontSize = 13.sp)
+        Text(
+            "${dots.size} taps remembered (last 80 kept) · $totalLearned total learned",
+            color = Ink.Muted,
+            fontSize = 13.sp,
+        )
+        Text(
+            "Finger taps only — voice typing is not counted.",
+            color = Ink.Muted2,
+            fontSize = 12.sp,
+        )
         Spacer(Modifier.height(12.dp))
         LightButton("Clear Tap Map", onClearTapMap)
     }
@@ -1055,7 +1092,7 @@ private fun Segmented(options: List<String>, selectedIndex: Int, onSelect: (Int)
             ) {
                 Text(
                     label,
-                    color = if (selected) Ink.Text else Ink.Muted,
+                    color = if (selected) Ink.Control else Ink.Muted,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.ExtraBold,
                 )
@@ -1078,9 +1115,21 @@ private fun ToggleRow(title: String, detail: String, checked: Boolean, onChange:
         Switch(
             checked = checked,
             onCheckedChange = onChange,
+            thumbContent = if (checked) {
+                {
+                    Text(
+                        "✓",
+                        color = Ink.Control,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            } else {
+                null
+            },
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = Ink.Accent,
+                checkedTrackColor = Ink.Control,
                 uncheckedThumbColor = Color.White,
                 uncheckedTrackColor = Ink.SwitchOff,
                 uncheckedBorderColor = Color.Transparent,
@@ -1111,7 +1160,7 @@ private fun PrivacyTab(refreshTick: Int, onChanged: () -> Unit) {
         )
         PrivacyRow(
             "Clipboard history stays on the phone",
-            "The last 12 things you copy are kept in this app's storage so you can paste them from the keyboard. They are never synced or sent anywhere. Clips flagged sensitive by password managers are never stored, and nothing is captured while you are in a password field. Delete any item from the keyboard clipboard, or clear everything below.",
+            "The last 12 things you copy are kept (pinned clips stay until you unpin them) — kept in this app's storage so you can paste them from the keyboard. They are never synced or sent anywhere. Clips flagged sensitive by password managers are never stored, and nothing is captured while you are in a password field. Delete any item from the keyboard clipboard, or clear everything below.",
         )
         PrivacyRow(
             "Passwords stay silent",
@@ -1159,6 +1208,41 @@ private fun PrivacyTab(refreshTick: Int, onChanged: () -> Unit) {
                     "Never learned from password fields or incognito."
             },
         )
+        // Personal dictionary: see and delete individual words.
+        val learnedWords = remember(refreshTick) {
+            Prefs.userWords(context).entries
+                .sortedByDescending { it.value }
+                .take(30)
+        }
+        learnedWords.forEach { (key, count) ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    key.substringAfter(":"),
+                    color = Ink.Text,
+                    fontSize = 14.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    if (key.startsWith("hi:")) "हिंदी · $count" else "English · $count",
+                    color = Ink.Muted2,
+                    fontSize = 12.sp,
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    "Delete",
+                    color = Ink.Control,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable {
+                        Prefs.deleteUserWord(context, key)
+                        onChanged()
+                    },
+                )
+            }
+        }
         Spacer(Modifier.height(12.dp))
         LightButton("Clear learned words") {
             Prefs.clearUserWords(context)

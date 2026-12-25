@@ -1,7 +1,7 @@
 package com.atollixglobal.inkkeys.ime
 
 enum class KeyAction {
-    CHAR, SHIFT, BACKSPACE, SPACE, ENTER, SYMBOLS, ALPHA, COMMA, PERIOD, EMOJI,
+    CHAR, SHIFT, BACKSPACE, SPACE, ENTER, SYMBOLS, ALPHA, COMMA, PERIOD, EMOJI, GLOBE,
 }
 
 /** Which letter/symbol layer the rows show. Panels sit on top of this. */
@@ -17,9 +17,8 @@ enum class ShiftState { OFF, ON, CAPS }
  * [alts] are long-press alternates, each a full grapheme string
  * (e.g. "क्ष" is one button, never split into codepoints).
  * [small] = fixed small label (123/ABC/number row); [hindi] =
- * Devanagari label sizing. Wide keys (weight > 1.05) render as pills,
- * the rest as small round lever keys. [faceCapDp] caps the visible
- * face (Hindi matra keys) without shrinking the touch cell.
+ * Devanagari label sizing. v5: every round key has the SAME face
+ * diameter D (one formula in KeyboardUi); pill keys share height D.
  */
 data class KeyDef(
     val id: String,
@@ -30,7 +29,6 @@ data class KeyDef(
     val alts: List<String> = emptyList(),
     val small: Boolean = false,
     val hindi: Boolean = false,
-    val faceCapDp: Float? = null,
 )
 
 object KeyDefs {
@@ -67,9 +65,9 @@ object KeyDefs {
         if (numberRow) rows += numberRowKeys()
         rows += letters("qwertyuiop")
         rows += letters("asdfghjkl")
-        rows += listOf(KeyDef("shift", "SHIFT", KeyAction.SHIFT, weight = 1.34f)) +
+        rows += listOf(KeyDef("shift", "SHIFT", KeyAction.SHIFT, weight = 1.45f)) +
             letters("zxcvbnm") +
-            listOf(KeyDef("back", "BACK", KeyAction.BACKSPACE, weight = 1.34f))
+            listOf(KeyDef("back", "BACK", KeyAction.BACKSPACE, weight = 1.45f))
         rows += bottomRow(
             layerLabel = "123",
             layerAction = KeyAction.SYMBOLS,
@@ -115,7 +113,7 @@ object KeyDefs {
         if (numberRow) rows += numberRowKeys()
         rows += hindiRow(listOf("क", "ख", "ग", "घ", "ङ", "च", "छ", "ज", "झ", "ञ"))
         rows += hindiRow(listOf("ट", "ठ", "ड", "ढ", "ण", "त", "थ", "द", "ध", "न"))
-        rows += listOf(KeyDef("shift", "SHIFT", KeyAction.SHIFT, weight = 1.34f)) +
+        rows += listOf(KeyDef("shift", "SHIFT", KeyAction.SHIFT, weight = 1.45f)) +
             hindiRow(listOf("प", "फ", "ब", "भ", "म", "य", "र", "ल", "व")) +
             listOf(KeyDef("back", "BACK", KeyAction.BACKSPACE, weight = 1.34f))
         rows += hindiBottomRow()
@@ -153,10 +151,11 @@ object KeyDefs {
 
     private fun hindiBottomRow(): List<KeyDef> = listOf(
         KeyDef("layer", "123", KeyAction.SYMBOLS, weight = 1.25f, small = true),
-        hindiKey("का", "ा").copy(faceCapDp = 26f),
-        hindiKey("कि", "ि").copy(faceCapDp = 26f),
-        KeyDef("space", "", KeyAction.SPACE, output = " ", weight = 2.6f, hindi = true),
-        hindiKey("की", "ी").copy(faceCapDp = 26f),
+        KeyDef("globe", "", KeyAction.GLOBE, weight = 0.95f),
+        hindiKey("का", "ा").copy(weight = 0.95f),
+        hindiKey("कि", "ि").copy(weight = 0.95f),
+        KeyDef("space", "", KeyAction.SPACE, output = " ", weight = 2.30f, hindi = true),
+        hindiKey("की", "ी").copy(weight = 0.95f),
         KeyDef("emoji", "EMOJI", KeyAction.EMOJI, weight = 0.95f),
         KeyDef("enter", "ENTER", KeyAction.ENTER, weight = 1.45f),
     )
@@ -204,7 +203,7 @@ object KeyDefs {
     }
 
     /**
-     * Bottom row, v4: [123 pill] [emoji circle] [long space pill,
+     * Bottom row, v5: [123 pill] [globe] [emoji] [long space pill,
      * no text] [. circle] [enter pill]. Comma lives on the period
      * key's long-press alts (and directly in the symbols layout);
      * in email fields the period key becomes @.
@@ -216,9 +215,10 @@ object KeyDefs {
         email: Boolean,
         symbols: Boolean,
     ): List<KeyDef> = listOf(
-        KeyDef("layer", layerLabel, layerAction, weight = 1.25f, small = true),
+        KeyDef("layer", layerLabel, layerAction, weight = 1.30f, small = true),
+        KeyDef("globe", "", KeyAction.GLOBE, weight = 0.95f),
         KeyDef("emoji", "EMOJI", KeyAction.EMOJI, weight = 0.95f),
-        KeyDef("space", "", KeyAction.SPACE, output = " ", weight = 3.9f, hindi = spaceHindi),
+        KeyDef("space", "", KeyAction.SPACE, output = " ", weight = 3.55f, hindi = spaceHindi),
         when {
             symbols -> KeyDef("comma", ",", KeyAction.COMMA, output = ",", weight = 0.95f)
             email -> KeyDef(
@@ -230,7 +230,7 @@ object KeyDefs {
                 alts = listOf(",", "?", "!", ";", "'"),
             )
         },
-        KeyDef("enter", "ENTER", KeyAction.ENTER, weight = 1.45f),
+        KeyDef("enter", "ENTER", KeyAction.ENTER, weight = 1.50f),
     )
 
     // ---- Emoji categories (20 each) ----------------------------------------

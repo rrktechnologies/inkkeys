@@ -26,6 +26,8 @@ object Prefs {
     const val KEY_ONE_HAND = "one_hand"
     const val KEY_ONE_HAND_SIDE = "one_hand_side"
     const val KEY_LANGUAGE = "language"
+    const val KEY_AUTOCORRECT = "autocorrect"
+    const val KEY_SWIPE = "swipe_typing"
     // Public so the IME's preference listener can tell its own internal
     // writes (tap map, clip history, recent emoji) apart from real
     // settings changes and skip the full reload for them.
@@ -59,6 +61,8 @@ object Prefs {
         val oneHandSide: String = "right",
         val tapMap: Boolean = true,
         val language: String = LANG_EN,
+        val autocorrect: Boolean = true,
+        val swipeTyping: Boolean = true,
     )
 
     fun settings(context: Context): Settings {
@@ -74,7 +78,7 @@ object Prefs {
         }
         return Settings(
             themeId = p.getString(KEY_THEME, "cream") ?: "cream",
-            heightPercent = p.getInt(KEY_HEIGHT, 100).coerceIn(80, 118),
+            heightPercent = p.getInt(KEY_HEIGHT, 100).coerceIn(85, 115),
             vibLevel = vib.coerceIn(0, 3),
             sound = p.getBoolean(KEY_SOUND, true),
             suggestions = sugg,
@@ -85,6 +89,8 @@ object Prefs {
             oneHandSide = p.getString(KEY_ONE_HAND_SIDE, "right") ?: "right",
             tapMap = p.getBoolean(KEY_TAPMAP, true),
             language = p.getString(KEY_LANGUAGE, LANG_EN) ?: LANG_EN,
+            autocorrect = p.getBoolean(KEY_AUTOCORRECT, true),
+            swipeTyping = p.getBoolean(KEY_SWIPE, true),
         )
     }
 
@@ -136,7 +142,7 @@ object Prefs {
     // sensitive clips flagged by password managers are never stored.
     // Everything stays in this app's storage on this phone.
 
-    data class ClipItem(val text: String, val timeMs: Long)
+    data class ClipItem(val text: String, val timeMs: Long, val pinned: Boolean = false)
 
     private const val MAX_CLIPS = 12
 
@@ -154,7 +160,7 @@ object Prefs {
             val arr = JSONArray(raw)
             List(arr.length()) { i ->
                 val o = arr.getJSONObject(i)
-                ClipItem(o.getString("t"), o.optLong("ts", 0L))
+                ClipItem(o.getString("t"), o.optLong("ts", 0L), o.optBoolean("pin", false))
             }.filter { it.text.length <= MAX_CLIP_CHARS }
         } catch (_: Exception) {
             emptyList()
@@ -163,7 +169,7 @@ object Prefs {
 
     private fun saveClips(context: Context, items: List<ClipItem>) {
         val arr = JSONArray()
-        items.forEach { arr.put(JSONObject().put("t", it.text).put("ts", it.timeMs)) }
+        items.forEach { arr.put(JSONObject().put("t", it.text).put("ts", it.timeMs).put("pin", it.pinned)) }
         prefs(context).edit().putString(KEY_CLIP_HISTORY, arr.toString()).apply()
     }
 
@@ -172,9 +178,13 @@ object Prefs {
         val clean = text.trim()
         if (clean.isEmpty() || clean.length > MAX_CLIP_CHARS) return null
         val current = clipHistory(context)
-        if (current.firstOrNull()?.text == clean) return null
-        val next = (listOf(ClipItem(clean, System.currentTimeMillis())) +
-            current.filter { it.text != clean }).take(MAX_CLIPS)
+        if (current.firstOrNull { !it.pinned }?.text == clean) return null
+        val wasPinned = current.firstOrNull { it.text == clean }?.pinned ?: false
+        val merged = listOf(ClipItem(clean, System.currentTimeMillis(), wasPinned)) +
+            current.filter { it.text != clean }
+        // Pinned clips are never pushed out by newer copies.
+        val pinned = merged.filter { it.pinned }
+        val next = pinned + merged.filter { !it.pinned }.take((MAX_CLIPS - pinned.size).coerceAtLeast(0))
         saveClips(context, next)
         return next
     }
@@ -185,8 +195,22 @@ object Prefs {
         return next
     }
 
+    /** Clear keeps pinned clips — that is what pinning means. */
     fun clearClips(context: Context) {
-        prefs(context).edit().remove(KEY_CLIP_HISTORY).apply()
+        val pinned = clipHistory(context).filter { it.pinned }
+        if (pinned.isEmpty()) {
+            prefs(context).edit().remove(KEY_CLIP_HISTORY).apply()
+        } else {
+            saveClips(context, pinned)
+        }
+    }
+
+    fun togglePinClip(context: Context, text: String): List<ClipItem> {
+        val next = clipHistory(context)
+            .map { if (it.text == text) it.copy(pinned = !it.pinned) else it }
+            .sortedByDescending { it.pinned }
+        saveClips(context, next)
+        return next
     }
 
     // ---- Tap Map -----------------------------------------------------------
@@ -264,6 +288,7 @@ object Prefs {
         context: Context,
         cache: Map<String, Bias>,
         dots: List<TapDot>,
+        commit: Boolean = false,
     ) {
         val obj = JSONObject()
         cache.forEach { (k, v) ->
@@ -273,10 +298,12 @@ object Prefs {
         dots.takeLast(MAX_DOTS).forEach { d ->
             arr.put(JSONObject().put("x", d.x.toDouble()).put("y", d.y.toDouble()).put("k", d.key))
         }
-        prefs(context).edit()
+        val editor = prefs(context).edit()
             .putString(KEY_TAP_BIAS, obj.toString())
             .putString(KEY_TAP_DOTS, arr.toString())
-            .apply()
+        // commit() when the keyboard is going away, so Settings opened
+        // right after typing never reads a stale "0 taps".
+        if (commit) editor.commit() else editor.apply()
     }
 
     fun clearTapMap(context: Context) {
@@ -383,6 +410,25 @@ object Prefs {
             .putString(KEY_USER_BIGRAMS, bigramsObj.toString())
             .apply()
         return words to bigrams
+    }
+
+    /** Add [extra] counts to one learned word (autocorrect undo: +2). */
+    fun boostUserWord(context: Context, hindi: Boolean, word: String, extra: Int) {
+        val lang = if (hindi) LANG_HI else LANG_EN
+        val words = userWords(context).toMutableMap()
+        val key = "$lang:${word.trim()}"
+        words[key] = (words[key] ?: 0) + extra
+        val obj = JSONObject()
+        words.forEach { (k, v) -> obj.put(k, v) }
+        prefs(context).edit().putString(KEY_USER_WORDS, obj.toString()).apply()
+    }
+
+    fun deleteUserWord(context: Context, key: String) {
+        val words = userWords(context).toMutableMap()
+        words.remove(key)
+        val obj = JSONObject()
+        words.forEach { (k, v) -> obj.put(k, v) }
+        prefs(context).edit().putString(KEY_USER_WORDS, obj.toString()).apply()
     }
 
     fun clearUserWords(context: Context) {

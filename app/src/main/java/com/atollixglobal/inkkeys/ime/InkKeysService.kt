@@ -90,6 +90,8 @@ class InkKeysService :
     private var emailField by mutableStateOf(false)
     private var suggestions by mutableStateOf<List<Suggestions.Item>>(emptyList())
     private var stripMessage by mutableStateOf<String?>(null)
+    private var stripMessageError by mutableStateOf(false)
+    private var stripMessageJob: Job? = null
     private var toast by mutableStateOf<String?>(null)
     private var voiceState by mutableStateOf(VoiceState.IDLE)
     private var rmsLevel by mutableFloatStateOf(0f)
@@ -99,7 +101,7 @@ class InkKeysService :
     private var nextBoost by mutableStateOf<Map<Char, Float>>(emptyMap())
     private var clipHistory by mutableStateOf<List<Prefs.ClipItem>>(emptyList())
     private var recentEmoji by mutableStateOf<List<String>>(emptyList())
-    // Incognito (ghost): session only, never saved to prefs.
+    // Incognito: session only, never saved to prefs.
     // Reset when the keyboard window hides.
     private var incognito by mutableStateOf(false)
 
@@ -123,6 +125,17 @@ class InkKeysService :
     // types while you speak); the final result replaces them, so a
     // recognizer correction never duplicates text.
     private var lastPartial = ""
+
+    // Autocorrect undo (4 s): original typed word, corrected word,
+    // and the suffix that followed it (" ", ".", "", …).
+    private var undoOriginal: String? = null
+    private var undoFixed: String? = null
+    private var undoSuffix: String = " "
+    private var undoJob: Job? = null
+
+    // Glide alternatives stay in the strip until the next key.
+    private var glideAlternatives: List<String> = emptyList()
+    private var lastGlideWord: String? = null
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
         // Only reload what actually changed. The old listener reloaded
@@ -218,6 +231,7 @@ class InkKeysService :
                     secureField = secureField,
                     suggestions = suggestions,
                     stripMessage = stripMessage,
+                    stripMessageError = stripMessageError,
                     toast = toast,
                     voiceState = voiceState,
                     rmsLevel = rmsLevel,
@@ -249,6 +263,10 @@ class InkKeysService :
                         onPopupOpen = { feedback(Feedback.POPUP) },
                         onSuggestion = ::handleSuggestion,
                         onEmojiPick = ::handleEmojiPick,
+                        onEmojiSearchPick = { emoji ->
+                            handleEmojiPick(emoji)
+                            panel = Panel.NONE
+                        },
                         onToolbar = ::handleToolbar,
                         onResize = ::handleResize,
                         onCursorStep = { dir ->
@@ -265,6 +283,10 @@ class InkKeysService :
                             clipHistory = Prefs.deleteClip(this@InkKeysService, item.text)
                             feedback(Feedback.PICK)
                         },
+                        onClipPin = { item ->
+                            clipHistory = Prefs.togglePinClip(this@InkKeysService, item.text)
+                            feedback(Feedback.PICK)
+                        },
                         onClipPasteLatest = {
                             clipHistory.firstOrNull()?.let { item ->
                                 commit(item.text)
@@ -276,8 +298,20 @@ class InkKeysService :
                         onClipCopySelection = ::copySelection,
                         onClipClear = {
                             Prefs.clearClips(this@InkKeysService)
-                            clipHistory = emptyList()
+                            clipHistory = Prefs.clipHistory(this@InkKeysService)
                             feedback(Feedback.PICK)
+                        },
+                        onGlidePreview = ::glidePreview,
+                        onGlideCommit = ::glideCommit,
+                        onGlideCancel = {
+                            currentInputConnection?.setComposingText("", 1)
+                            currentInputConnection?.finishComposingText()
+                        },
+                        onDeleteWord = ::deleteWordBeforeCursor,
+                        onContextAction = { action ->
+                            currentInputConnection?.performContextMenuAction(action)
+                            feedback(Feedback.PICK)
+                            updateSuggestions()
                         },
                     ),
                 )
@@ -290,10 +324,21 @@ class InkKeysService :
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         settings = Prefs.settings(this)
+        // Tap Map caches reload so a Clear in Settings sticks.
+        biasCache = Prefs.tapBias(this)
+        tapDotsCache.clear()
+        tapDotsCache.addAll(Prefs.tapDots(this))
         secureField = isPasswordField(info)
+        // Apps can ask for no personalised learning (banking etc.):
+        // incognito turns itself on for that field.
+        incognito = (info?.imeOptions ?: 0) and
+            EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
         emailField = isEmailOrUrlField(info)
         panel = Panel.NONE
         stripMessage = null
+        clearUndo()
+        glideAlternatives = emptyList()
+        lastGlideWord = null
         suppressAutoCap = false
         lastSpaceMs = 0L
         layout = when {
@@ -314,7 +359,7 @@ class InkKeysService :
     override fun onFinishInputView(finishingInput: Boolean) {
         possessedJob?.cancel()
         stopVoice(cancel = true)
-        flushTapMap()
+        flushTapMap(commit = true)
         super.onFinishInputView(finishingInput)
     }
 
@@ -333,7 +378,7 @@ class InkKeysService :
         incognito = false
         possessedJob?.cancel()
         stopVoice(cancel = true)
-        flushTapMap()
+        flushTapMap(commit = true)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         super.onWindowHidden()
@@ -343,7 +388,7 @@ class InkKeysService :
         windowShown = false
         possessedJob?.cancel()
         toastJob?.cancel()
-        flushTapMap()
+        flushTapMap(commit = true)
         recognizer?.destroy()
         recognizer = null
         clipboard?.removePrimaryClipChangedListener(clipListener)
@@ -379,6 +424,27 @@ class InkKeysService :
                 }
             }
             ToolbarAction.LANG -> toggleLanguage()
+            ToolbarAction.LANG_EN -> setLanguage(Prefs.LANG_EN)
+            ToolbarAction.LANG_HI -> setLanguage(Prefs.LANG_HI)
+            ToolbarAction.AUTOCORRECT -> {
+                val next = !settings.autocorrect
+                settings = settings.copy(autocorrect = next)
+                Prefs.put(this, Prefs.KEY_AUTOCORRECT, next)
+                feedback(Feedback.CLACK)
+                updateSuggestions()
+            }
+            ToolbarAction.SWIPE -> {
+                val next = !settings.swipeTyping
+                settings = settings.copy(swipeTyping = next)
+                Prefs.put(this, Prefs.KEY_SWIPE, next)
+                feedback(Feedback.CLACK)
+            }
+            ToolbarAction.ONE_HAND_FLIP -> {
+                val next = if (settings.oneHandSide == "left") "right" else "left"
+                settings = settings.copy(oneHandSide = next)
+                Prefs.put(this, Prefs.KEY_ONE_HAND_SIDE, next)
+                feedback(Feedback.CLACK)
+            }
             ToolbarAction.CURSOR_LEFT -> {
                 moveCursor(-1)
                 feedback(Feedback.CURSOR)
@@ -388,11 +454,10 @@ class InkKeysService :
                 feedback(Feedback.CURSOR)
             }
             ToolbarAction.RESIZE -> {
-                // Size now lives in the ghost menu.
                 panel = Panel.MENU
                 feedback(Feedback.CLACK)
             }
-            ToolbarAction.GHOST -> {
+            ToolbarAction.MENU -> {
                 panel = if (panel == Panel.MENU) Panel.NONE else Panel.MENU
                 feedback(Feedback.CLACK)
             }
@@ -436,7 +501,12 @@ class InkKeysService :
     }
 
     private fun toggleLanguage() {
-        val next = if (settings.language == Prefs.LANG_HI) Prefs.LANG_EN else Prefs.LANG_HI
+        setLanguage(
+            if (settings.language == Prefs.LANG_HI) Prefs.LANG_EN else Prefs.LANG_HI,
+        )
+    }
+
+    private fun setLanguage(next: String) {
         Prefs.put(this, Prefs.KEY_LANGUAGE, next)
         settings = settings.copy(language = next)
         panel = Panel.NONE
@@ -450,10 +520,21 @@ class InkKeysService :
     }
 
     private fun handleResize(percent: Int) {
-        val clamped = percent.coerceIn(80, 118)
+        val clamped = percent.coerceIn(85, 115)
         if (clamped == settings.heightPercent) return
         settings = settings.copy(heightPercent = clamped)
         Prefs.put(this, Prefs.KEY_HEIGHT, clamped)
+    }
+
+    private fun showStripMessage(message: String, error: Boolean = false) {
+        stripMessage = message
+        stripMessageError = error
+        stripMessageJob?.cancel()
+        stripMessageJob = scope.launch {
+            delay(3_000)
+            stripMessage = null
+            stripMessageError = false
+        }
     }
 
     private fun showToast(message: String) {
@@ -474,8 +555,15 @@ class InkKeysService :
      * 2 s (or every 20 taps), plus a flush when the keyboard hides,
      * input finishes, or the service is destroyed.
      */
-    private fun recordTap(key: KeyDef, dxFrac: Float, dyFrac: Float, normX: Float, normY: Float) {
-        Prefs.updateBias(biasCache, key.id, dxFrac, dyFrac)
+    private fun recordTap(
+        key: KeyDef,
+        dxFrac: Float,
+        dyFrac: Float,
+        normX: Float,
+        normY: Float,
+        bias: Boolean = true,
+    ) {
+        if (bias) Prefs.updateBias(biasCache, key.id, dxFrac, dyFrac)
         // Make Tap Map visible: once it has seen 50 real taps, say so
         // on the keyboard itself (once ever, not every session).
         val totalTaps = biasCache.values.sumOf { it.count }
@@ -485,25 +573,30 @@ class InkKeysService :
             Prefs.put(this, Prefs.KEY_TAPMAP_TOAST, true)
             showToast("Tap Map is learning your thumbs — see it in Settings")
         }
-        tapDotsCache.add(Prefs.TapDot(normX, normY, key.label))
+        val dotLabel = when (key.action) {
+            KeyAction.SPACE -> "␣"
+            KeyAction.BACKSPACE -> "⌫"
+            else -> key.label
+        }
+        tapDotsCache.add(Prefs.TapDot(normX, normY, dotLabel))
         while (tapDotsCache.size > Prefs.MAX_DOTS) tapDotsCache.removeAt(0)
         tapsSinceFlush++
-        if (tapsSinceFlush >= 20) {
+        if (tapsSinceFlush >= 10) {
             flushTapMap()
         } else if (tapFlushJob?.isActive != true) {
             tapFlushJob = scope.launch {
-                delay(2_000)
+                delay(500)
                 flushTapMap()
             }
         }
     }
 
-    private fun flushTapMap() {
+    private fun flushTapMap(commit: Boolean = false) {
         tapFlushJob?.cancel()
         tapFlushJob = null
-        if (tapsSinceFlush == 0) return
+        if (tapsSinceFlush == 0 && !commit) return
         tapsSinceFlush = 0
-        Prefs.saveTapMap(this, biasCache, tapDotsCache)
+        Prefs.saveTapMap(this, biasCache, tapDotsCache, commit)
     }
 
     /**
@@ -512,27 +605,55 @@ class InkKeysService :
      */
     private fun handleKey(key: KeyDef, dxFrac: Float, dyFrac: Float, normX: Float, normY: Float) {
         stripMessage = null
-        if (settings.tapMap && !secureField && !incognito && key.action == KeyAction.CHAR) {
-            recordTap(key, dxFrac, dyFrac, normX, normY)
+        if (settings.tapMap && !secureField && !incognito) {
+            when (key.action) {
+                KeyAction.CHAR -> recordTap(key, dxFrac, dyFrac, normX, normY)
+                // Space/backspace make dots too, but no bias.
+                KeyAction.SPACE, KeyAction.BACKSPACE ->
+                    recordTap(key, dxFrac, dyFrac, normX, normY, bias = false)
+                else -> Unit
+            }
         }
         when (key.action) {
-            KeyAction.CHAR, KeyAction.COMMA, KeyAction.PERIOD -> {
+            KeyAction.CHAR -> {
+                clearUndo()
+                glideAlternatives = emptyList()
                 commit(key.output)
                 feedback(Feedback.CLACK)
                 afterCharCommit()
             }
+            KeyAction.PERIOD, KeyAction.COMMA -> {
+                glideAlternatives = emptyList()
+                if (!applyAutocorrect(key.output)) {
+                    clearUndo()
+                    learnCurrentWord()
+                    commit(key.output)
+                }
+                feedback(Feedback.CLACK)
+                afterCharCommit()
+            }
             KeyAction.SPACE -> {
-                learnCurrentWord()
-                commitSpace()
+                glideAlternatives = emptyList()
+                if (!applyAutocorrect(" ")) {
+                    clearUndo()
+                    learnCurrentWord()
+                    commitSpace()
+                }
                 feedback(Feedback.SPACE)
                 afterCharCommit()
             }
             KeyAction.BACKSPACE -> {
-                deleteOne()
+                if (!undoAutocorrectByBackspace()) {
+                    clearUndo()
+                    glideAlternatives = emptyList()
+                    deleteOne()
+                }
                 feedback(Feedback.BACK)
                 lastSpaceMs = 0L
             }
             KeyAction.ENTER -> {
+                glideAlternatives = emptyList()
+                if (!applyAutocorrect("")) clearUndo()
                 doEnter()
                 feedback(Feedback.BELL)
                 lastSpaceMs = 0L
@@ -547,6 +668,7 @@ class InkKeysService :
                 panel = if (panel == Panel.EMOJI) Panel.NONE else Panel.EMOJI
                 feedback(Feedback.CLACK)
             }
+            KeyAction.GLOBE -> toggleLanguage()
             KeyAction.ALPHA -> {
                 layout = if (settings.language == Prefs.LANG_HI) Layout.HINDI else Layout.ALPHA
                 shift = ShiftState.OFF
@@ -554,6 +676,145 @@ class InkKeysService :
                 maybeAutoShift()
             }
         }
+        updateSuggestions()
+    }
+
+    // ---- autocorrect -----------------------------------------------------------
+
+    private fun clearUndo() {
+        undoOriginal = null
+        undoFixed = null
+        undoJob?.cancel()
+        undoJob = null
+    }
+
+    /**
+     * The correction space/punctuation would apply right now, or
+     * null. Context gates: English alpha only, never in secure /
+     * email / incognito, never ALL-CAPS, never a mid-sentence
+     * capital (a name), never a word the user has taught us.
+     */
+    private fun pendingCorrection(word: String): String? {
+        if (!settings.autocorrect || !settings.suggestions) return null
+        if (secureField || emailField || incognito) return null
+        if (layout != Layout.ALPHA) return null
+        if (settings.language == Prefs.LANG_HI) return null
+        if (word.isEmpty() || word.contains('\'')) return null
+        val letters = word.filter { it.isLetter() }
+        if (letters.length >= 2 && letters.all { it.isUpperCase() }) return null
+        if (word.firstOrNull()?.isUpperCase() == true && !sentenceStart()) return null
+        if (Suggestions.userWordCount(word, hindi = false) >= 2) return null
+        if (Suggestions.isKnownWord(word, hindi = false)) return null
+        return Suggestions.correctionFor(word)
+    }
+
+    /**
+     * Space / period / comma / enter: if the finished word has a
+     * correction, replace it, add [suffix], and arm the undo strip.
+     * Returns true when a correction was applied.
+     */
+    private fun applyAutocorrect(suffix: String): Boolean {
+        val word = currentWord()
+        val fixed = pendingCorrection(word) ?: return false
+        val ic = currentInputConnection ?: return false
+        val prev = previousWord(word)
+        ic.beginBatchEdit()
+        ic.deleteSurroundingText(word.length, 0)
+        ic.commitText(fixed + suffix, 1)
+        ic.endBatchEdit()
+        if (suffix == " ") lastSpaceMs = System.currentTimeMillis()
+        learnWord(fixed, prev)
+        undoOriginal = word
+        undoFixed = fixed
+        undoSuffix = suffix
+        undoJob?.cancel()
+        undoJob = scope.launch {
+            delay(4_000)
+            clearUndo()
+            updateSuggestions()
+        }
+        return true
+    }
+
+    /** One backspace right after a correction restores the original. */
+    private fun undoAutocorrectByBackspace(): Boolean {
+        val original = undoOriginal ?: return false
+        val fixed = undoFixed ?: return false
+        val ic = currentInputConnection ?: return false
+        val before = ic.getTextBeforeCursor(fixed.length + undoSuffix.length, 0)
+            ?.toString().orEmpty()
+        if (before != fixed + undoSuffix) return false
+        ic.beginBatchEdit()
+        ic.deleteSurroundingText(fixed.length + undoSuffix.length, 0)
+        ic.commitText(original, 1)
+        ic.endBatchEdit()
+        // Teach it: this word is intentional, never correct it again.
+        if (canLearn()) {
+            Prefs.boostUserWord(this, hindi = false, original, 2)
+            refreshUserData()
+        }
+        clearUndo()
+        return true
+    }
+
+    // ---- glide -----------------------------------------------------------------
+
+    private fun glideCase(word: String): String =
+        if (shift != ShiftState.OFF || sentenceStart()) {
+            word.replaceFirstChar { it.uppercaseChar() }
+        } else {
+            word
+        }
+
+    private fun glidePreview(candidate: String?) {
+        val ic = currentInputConnection ?: return
+        if (candidate == null) {
+            ic.setComposingText("", 1)
+        } else {
+            ic.setComposingText(glideCase(candidate), 1)
+        }
+    }
+
+    private fun glideCommit(word: String, alternatives: List<String>) {
+        val ic = currentInputConnection ?: return
+        val prev = previousWord(currentWord())
+        val cased = glideCase(word)
+        // commitText replaces the composing preview.
+        ic.commitText("$cased ", 1)
+        lastSpaceMs = System.currentTimeMillis()
+        learnWord(cased, prev)
+        glideAlternatives = alternatives.map { glideCase(it) }
+        lastGlideWord = cased
+        clearUndo()
+        feedback(Feedback.CLACK)
+        if (shift == ShiftState.ON) shift = ShiftState.OFF
+        maybeAutoShift()
+        updateSuggestions()
+    }
+
+    /** Backspace swipe-left: delete spaces + the word before cursor. */
+    private fun deleteWordBeforeCursor() {
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+        if (before.isEmpty()) return
+        var count = 0
+        var i = before.length
+        while (i > 0 && before[i - 1] == ' ') {
+            i--
+            count++
+        }
+        while (i > 0 && (before[i - 1].isLetterOrDigit() ||
+                before[i - 1] == '\'' ||
+                before[i - 1] in '\u0900'..'\u097F')
+        ) {
+            i--
+            count++
+        }
+        if (count == 0) count = 1
+        ic.deleteSurroundingText(count, 0)
+        clearUndo()
+        glideAlternatives = emptyList()
+        feedback(Feedback.BACK)
         updateSuggestions()
     }
 
@@ -610,8 +871,54 @@ class InkKeysService :
     private fun handleSuggestion(item: Suggestions.Item) {
         val word = currentWord()
         val prev = previousWord(word)
+        // Undo strip: left slot restores the original word.
+        if (undoOriginal != null && item.isRaw) {
+            val original = undoOriginal!!
+            val fixed = undoFixed!!
+            val ic = currentInputConnection
+            if (ic != null) {
+                ic.beginBatchEdit()
+                ic.deleteSurroundingText(fixed.length + undoSuffix.length, 0)
+                ic.commitText(original + undoSuffix, 1)
+                ic.endBatchEdit()
+            }
+            if (canLearn()) {
+                Prefs.boostUserWord(this, hindi = false, original, 2)
+                refreshUserData()
+            }
+            clearUndo()
+            feedback(Feedback.PICK)
+            updateSuggestions()
+            return
+        }
+        if (undoFixed != null && item.text.startsWith(undoFixed!!)) {
+            // Tapped the corrected word: keep it, dismiss undo.
+            clearUndo()
+            feedback(Feedback.PICK)
+            updateSuggestions()
+            return
+        }
+        // Glide alternatives: replace the glide word (before space).
+        if (glideAlternatives.isNotEmpty() && word.isEmpty() &&
+            lastGlideWord != null && !item.isEmoji
+        ) {
+            val ic = currentInputConnection
+            val before = ic?.getTextBeforeCursor(lastGlideWord!!.length + 1, 0)
+                ?.toString().orEmpty()
+            if (ic != null && before == lastGlideWord + " ") {
+                ic.beginBatchEdit()
+                ic.deleteSurroundingText(lastGlideWord!!.length + 1, 0)
+                ic.commitText(item.text + " ", 1)
+                ic.endBatchEdit()
+                learnWord(item.text, previousWord(item.text))
+                glideAlternatives = emptyList()
+                lastGlideWord = null
+                feedback(Feedback.PICK)
+                updateSuggestions()
+                return
+            }
+        }
         if (item.isEmoji) {
-            // Replace the typed word with the emoji + one space.
             val ic = currentInputConnection
             if (ic != null && word.isNotEmpty()) {
                 ic.beginBatchEdit()
@@ -625,7 +932,6 @@ class InkKeysService :
                 recentEmoji = Prefs.addRecentEmoji(this, item.text)
             }
         } else {
-            // Replace the current word with the suggestion + space.
             val ic = currentInputConnection
             if (ic != null && word.isNotEmpty()) {
                 ic.beginBatchEdit()
@@ -635,7 +941,20 @@ class InkKeysService :
             } else {
                 commit(item.text + " ")
             }
-            learnWord(item.text, prev)
+            if (item.isRaw) {
+                // Kept exactly as typed: teach it strongly.
+                if (canLearn()) {
+                    Prefs.boostUserWord(
+                        this,
+                        hindi = settings.language == Prefs.LANG_HI,
+                        item.text,
+                        2,
+                    )
+                    refreshUserData()
+                }
+            } else {
+                learnWord(item.text, prev)
+            }
             if (shift == ShiftState.ON) shift = ShiftState.OFF
             maybeAutoShift()
         }
@@ -820,10 +1139,21 @@ class InkKeysService :
         }
         val hindi = settings.language == Prefs.LANG_HI
         val word = currentWord()
-        suggestions = if (word.isEmpty()) {
-            Suggestions.nextWord(previousWord(word), hindi, sentenceStart())
-        } else {
-            Suggestions.suggest(word, hindi)
+        suggestions = when {
+            undoOriginal != null && undoFixed != null -> listOf(
+                Suggestions.Item(undoOriginal!!, isRaw = true),
+                Suggestions.Item(undoFixed!! + " ✓"),
+                Suggestions.Item(""),
+            )
+            word.isEmpty() && glideAlternatives.isNotEmpty() ->
+                glideAlternatives.take(3).map { Suggestions.Item(it) }
+            word.isEmpty() ->
+                Suggestions.nextWord(previousWord(word), hindi, sentenceStart())
+            else -> Suggestions.strip(
+                word,
+                hindi,
+                autocorrect = pendingCorrection(word) != null,
+            )
         }
         // Likely next letters get a bigger invisible hitbox.
         nextBoost = Suggestions.nextLetterBoost(word, hindi)
@@ -1015,7 +1345,7 @@ class InkKeysService :
 
     private fun startVoice() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            stripMessage = "Allow microphone in InkKeys to use voice typing"
+            showStripMessage("Allow microphone in InkKeys to use voice typing", error = true)
             val intent = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 putExtra(MainActivity.EXTRA_REQUEST_MIC, true)
@@ -1024,7 +1354,7 @@ class InkKeysService :
             return
         }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            stripMessage = "Voice typing is not available on this phone"
+            showStripMessage("Voice typing is not available on this phone", error = true)
             return
         }
         val rec = recognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also {
@@ -1107,14 +1437,17 @@ class InkKeysService :
             waveChar = null
             clearPartialComposing()
             if (voiceCancelled) return
-            stripMessage = when (error) {
+            showStripMessage(
+                when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH -> "Did not catch that — try again"
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech heard — try again"
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission needed"
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
                     "Phone voice service needs network right now"
-                else -> "Voice typing stopped — try again"
-            }
+                    else -> "Voice typing stopped — try again"
+                },
+                error = true,
+            )
         }
 
         override fun onResults(results: Bundle?) {
@@ -1132,7 +1465,7 @@ class InkKeysService :
                 .orEmpty()
             if (text.isEmpty()) {
                 clearPartialComposing()
-                stripMessage = "Did not catch that — try again"
+                showStripMessage("Did not catch that — try again", error = true)
                 return
             }
             stripMessage = null
@@ -1144,7 +1477,7 @@ class InkKeysService :
                 lastPartial = ""
                 commit("$sentence ")
                 feedback(Feedback.BELL)
-                waveSweep(sentence)
+                waveChar = null
                 if (shift == ShiftState.ON) shift = ShiftState.OFF
                 maybeAutoShift()
                 updateSuggestions()
@@ -1171,12 +1504,11 @@ class InkKeysService :
             val previous = lastPartial
             lastPartial = text
             currentInputConnection?.setComposingText(capitalised(text), 1)
-            val diff = if (text.startsWith(previous)) {
-                text.substring(previous.length)
-            } else {
-                text.takeLast(6)
+            // Only NEW letters wave. A recognizer revision replaces
+            // the composing text quietly — no re-waving old words.
+            if (text.startsWith(previous)) {
+                waveClusters(text.substring(previous.length), soft = true)
             }
-            waveClusters(diff, soft = true)
         }
 
         override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -1211,11 +1543,6 @@ class InkKeysService :
         }
     }
 
-    /** A quick celebratory ripple over the finished sentence's tail. */
-    private fun waveSweep(sentence: String) {
-        waveClusters(sentence.takeLast(10), soft = false)
-    }
-
     private fun graphemeClusters(text: String): List<String> {
         // Grapheme clusters, so Devanagari matras land whole.
         val out = mutableListOf<String>()
@@ -1231,12 +1558,14 @@ class InkKeysService :
         return out
     }
 
-    /** Human rhythm, not a metronome: jitter, breaths at spaces. */
+    /**
+     * Fixed rhythm (v5): one key at a time, animation (270 ms) is
+     * mostly done before the next letter starts it.
+     */
     private fun clusterDelay(cluster: String): Long = when (cluster) {
-        " " -> 150L + kotlin.random.Random.nextLong(0, 50)
-        ".", "!", "?", "।" -> 190L
-        ",", ";" -> 130L
-        else -> 68L + kotlin.random.Random.nextLong(0, 58)
+        " " -> 180L
+        ".", "!", "?", "।", ",", ";" -> 220L
+        else -> 110L
     }
 
     /** The machine types by itself: each letter's key waves as it lands. */
